@@ -1,4 +1,4 @@
-package com.example.ios_reset_clean
+package com.somnus.sunmask
 
 import io.flutter.embedding.android.FlutterActivity
 

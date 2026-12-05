@@ -1,7 +1,7 @@
 name: somnus
-description: "A new Flutter project."
+description: "App zur Steuerung der Schlafmaske mit Lichtwecker (iOS und Android)"
 publish_to: 'none' 
-version: 1.0.1+11
+version: 1.0.2+12
 
 environment:
   sdk: ^3.7.0
@@ -29,6 +29,8 @@ flutter_icons:
   ios: true
   remove_alpha_ios: true
   image_path: "assets/icon.png"
+  adaptive_icon_background: "#ffffff"
+  adaptive_icon_foreground: "assets/icon_foreground.png"
 
 flutter:
   uses-material-design: true
