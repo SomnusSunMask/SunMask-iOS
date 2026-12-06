@@ -30,6 +30,8 @@ const kDeviceName = 'Schlafmaske';
 const kUuidAlarm = 'abcdef03-1234-5678-1234-56789abcdef0';
 const kUuidTimer = 'abcdef04-1234-5678-1234-56789abcdef0';
 const kUuidBattery = 'abcdef06-1234-5678-1234-56789abcdef0';
+/// Ab Firmware v5: "L|A" – Laden (0 kein Kabel, 1 lädt, 2 voll) | Wecker (0 keiner, 1 gestellt, 2 Licht läuft)
+const kUuidStatus = 'abcdef07-1234-5678-1234-56789abcdef0';
 
 /// Die Maske schaltet Bluetooth 60 s nach dem Start ab. Die App kennt den
 /// Startzeitpunkt nicht genau, deshalb wird ab dem Verbinden etwas knapper gerechnet.
@@ -215,8 +217,10 @@ String formatCountdown(Duration d) {
 
 /// Weckzeit ("wach um"): heute, wenn noch mindestens 20 min Vorlauf bleiben, sonst morgen.
 DateTime nextWake(int hour, int minute, DateTime now) {
+  // Verglichen werden volle Minuten (wie bei jedem Wecker): um 17:00 ist 17:20 noch heute möglich.
+  final nowMinute = DateTime(now.year, now.month, now.day, now.hour, now.minute);
   var t = DateTime(now.year, now.month, now.day, hour, minute);
-  if (t.difference(now) < const Duration(minutes: kMinLeadMinutes)) {
+  if (t.difference(nowMinute) < const Duration(minutes: kMinLeadMinutes)) {
     t = DateTime(now.year, now.month, now.day + 1, hour, minute);
   }
   return t;
@@ -261,7 +265,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   BluetoothCharacteristic? alarmChar;
   BluetoothCharacteristic? timerChar;
   BluetoothCharacteristic? batteryChar;
+  BluetoothCharacteristic? statusChar;
   int? battery;
+  int? chargeState; // 0 kein Kabel, 1 lädt, 2 voll; null = Firmware meldet es nicht
+  int? maskAlarm; // 0 keiner, 1 gestellt, 2 Licht läuft; null = unbekannt
+  DateTime lastWrite = DateTime.fromMillisecondsSinceEpoch(0);
+  Timer? pollTimer;
+  bool polling = false;
+  int pollCount = 0;
   DateTime? connectedAt;
   String? connectingId;
   bool userDisconnect = false;
@@ -310,6 +321,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     connSub?.cancel();
     batterySub?.cancel();
     ticker?.cancel();
+    pollTimer?.cancel();
     rescanTimer?.cancel();
     pageController.dispose();
     FlutterBluePlus.stopScan();
@@ -471,13 +483,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       await device.connect(timeout: const Duration(seconds: 6));
       final services = await device.discoverServices();
 
-      BluetoothCharacteristic? a, t, b;
+      BluetoothCharacteristic? a, t, b, st;
       for (final s in services) {
         for (final c in s.characteristics) {
           final u = c.uuid.toString().toLowerCase();
           if (u == kUuidAlarm) a = c;
           if (u == kUuidTimer) t = c;
           if (u == kUuidBattery) b = c;
+          if (u == kUuidStatus) st = c;
         }
       }
       if (a == null || t == null) throw Exception('Charakteristiken nicht gefunden');
@@ -498,6 +511,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         alarmChar = a;
         timerChar = t;
         batteryChar = b;
+        statusChar = st;
+        chargeState = null;
+        maskAlarm = null;
         battery = null;
         connectedAt = DateTime.now();
         connectingId = null;
@@ -509,7 +525,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         if (info != null && info.hasWake) mode = 0;
       });
       if (pageController.hasClients) pageController.jumpToPage(pageIndex);
-      _readBattery();
+      await _readBattery();
+      _startPolling();
     } catch (e) {
       debugPrint('Verbindung fehlgeschlagen: $e');
       try {
@@ -543,6 +560,59 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
   }
 
+  /// Während der Verbindung regelmäßig Status (jede Sekunde) und Akku (alle 2 s) lesen.
+  void _startPolling() {
+    pollTimer?.cancel();
+    pollCount = 0;
+    _pollOnce();
+    pollTimer = Timer.periodic(const Duration(seconds: 1), (_) => _pollOnce());
+  }
+
+  Future<void> _pollOnce() async {
+    if (polling || connected == null) return;
+    polling = true;
+    try {
+      final st = statusChar;
+      if (st != null) {
+        final v = await st.read();
+        _onStatusValue(v);
+      }
+      pollCount++;
+      final b = batteryChar;
+      if (b != null && pollCount % 2 == 0) {
+        _onBatteryValue(await b.read());
+      }
+    } catch (e) {
+      debugPrint('Status lesen fehlgeschlagen: $e');
+    } finally {
+      polling = false;
+    }
+  }
+
+  void _onStatusValue(List<int> value) {
+    if (value.isEmpty || !mounted) return;
+    final parts = utf8.decode(value).trim().split('|');
+    if (parts.length != 2) return;
+    final l = int.tryParse(parts[0]);
+    final a = int.tryParse(parts[1]);
+    if (l == null || a == null) return;
+    setState(() {
+      chargeState = l;
+      maskAlarm = a;
+    });
+    // Abgleich: Meldet die Maske "kein Wecker", die App zeigt aber noch einen an
+    // (z. B. Lichtsequenz per Taster abgebrochen), wird er hier gelöscht.
+    // Kurz nach dem eigenen Senden wird nicht abgeglichen.
+    final id = selectedId;
+    if (a == 0 && id != null && DateTime.now().difference(lastWrite) > const Duration(seconds: 3)) {
+      final info = alarms[id];
+      if (info != null && !info.isEmpty) {
+        AlarmInfo.clear(id);
+        setState(() => alarms[id] = const AlarmInfo());
+      }
+    }
+  }
+
   void _onBatteryValue(List<int> value) {
     if (value.isEmpty) return;
     final p = int.tryParse(utf8.decode(value).trim());
@@ -554,6 +624,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final byUser = userDisconnect;
     connSub?.cancel();
     batterySub?.cancel();
+    pollTimer?.cancel();
     found.clear();
     scanPausedUntil = DateTime.now().add(kReconnectPause);
     if (!mounted) return;
@@ -562,6 +633,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       alarmChar = null;
       timerChar = null;
       batteryChar = null;
+      statusChar = null;
+      chargeState = null;
+      maskAlarm = null;
       connectedAt = null;
     });
     if (!byUser) {
@@ -590,6 +664,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       final now = DateTime.now();
       final wakeAt = nextWake(hour, minute, now);
       final start = wakeAt.subtract(const Duration(minutes: kLeadMinutes));
+      lastWrite = DateTime.now();
       await c.write(utf8.encode(wakePayload(start, now)));
       final info = await AlarmInfo.saveWake(id, wakeAt);
       if (!mounted) return;
@@ -616,6 +691,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
     try {
       // Die Maske startet den Sonnenaufgang nach (Timer − 19) min; nach Ablauf des Timers ist man wach.
+      lastWrite = DateTime.now();
       await c.write(utf8.encode((minutes - kLeadMinutes).toString()));
       final info = await AlarmInfo.saveTimer(id, minutes, DateTime.now());
       if (!mounted) return;
@@ -635,6 +711,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       return;
     }
     try {
+      lastWrite = DateTime.now();
       await alarmChar?.write(utf8.encode('CLEAR'));
       await timerChar?.write(utf8.encode('CLEAR'));
       await AlarmInfo.clear(id);
@@ -647,7 +724,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
   }
 
-  bool get batteryLow => connected != null && battery != null && battery! < kLowBattery;
+  bool get charging => chargeState == 1 || chargeState == 2;
+
+  bool get batteryLow => connected != null && battery != null && battery! < kLowBattery && !charging;
 
   String _batteryNote() => batteryLow ? ' · Akku $battery % – bitte vor der Nacht laden' : '';
 
@@ -904,7 +983,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 child: _MaskCard(
                   title: maskLabel(mid),
                   status: isThis
-                      ? 'Verbunden'
+                      ? (chargeState == 1
+                          ? 'Verbunden · lädt'
+                          : chargeState == 2
+                              ? 'Verbunden · voll geladen'
+                              : 'Verbunden')
                       : isConnecting
                           ? 'Verbinde …'
                           : (requirementsOk ? 'Nicht verbunden · suche …' : 'Bluetooth ist aus'),
@@ -914,6 +997,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           ? MaskState.connecting
                           : MaskState.searching,
                   battery: isThis ? battery : null,
+                  charging: isThis && charging,
                   bleLeft: isThis ? left : null,
                   lowBattery: isThis && batteryLow,
                   hint: isThis ? null : 'Drück den Startknopf der Maske – die App verbindet sich automatisch.',
@@ -979,6 +1063,23 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       big = '--:--';
       sub = 'Kein Lichtwecker gestellt';
       dim = true;
+    }
+
+    // Läuft der Sonnenaufgang gerade? Verbunden: Die Maske meldet es selbst.
+    // Ohne Verbindung: aus der gespeicherten Weckzeit errechnet (19 min vorher bis 1 min danach).
+    final wakeMoment = info.hasWake ? info.wakeAt : info.timerEnd;
+    final inLocalWindow = wakeMoment != null &&
+        !now.isBefore(wakeMoment.subtract(const Duration(minutes: kLeadMinutes))) &&
+        now.isBefore(wakeMoment.add(const Duration(minutes: 1)));
+    final maskSaysLight = connected != null && maskAlarm == 2;
+    final maskSaysNone = connected != null && maskAlarm == 0;
+    if (maskSaysLight || (inLocalWindow && !maskSaysNone)) {
+      sub = 'Sonnenaufgang läuft';
+      dim = false;
+      if (info.hasTimer && wakeMoment != null && !now.isBefore(wakeMoment)) {
+        big = '${_two(wakeMoment.hour)}:${_two(wakeMoment.minute)}';
+        active = false;
+      }
     }
 
     final isCountdown = info.hasTimer && active;
@@ -1078,6 +1179,7 @@ class _MaskCard extends StatelessWidget {
   final String status;
   final MaskState state;
   final int? battery;
+  final bool charging;
   final int? bleLeft;
   final String? hint;
   final bool lowBattery;
@@ -1087,6 +1189,7 @@ class _MaskCard extends StatelessWidget {
     required this.status,
     required this.state,
     this.battery,
+    this.charging = false,
     this.bleLeft,
     this.hint,
     this.lowBattery = false,
@@ -1143,7 +1246,7 @@ class _MaskCard extends StatelessWidget {
                   ],
                 ),
               ),
-              if (connected && battery != null) _BatteryBadge(percent: battery!),
+              if (connected && battery != null) _BatteryBadge(percent: battery!, charging: charging),
               if (!connected)
                 const SizedBox(
                   width: 22,
@@ -1208,12 +1311,15 @@ class _MaskCard extends StatelessWidget {
 
 class _BatteryBadge extends StatelessWidget {
   final int percent;
-  const _BatteryBadge({required this.percent});
+  final bool charging;
+  const _BatteryBadge({required this.percent, this.charging = false});
 
   @override
   Widget build(BuildContext context) {
     IconData icon;
-    if (percent >= 90) {
+    if (charging) {
+      icon = Icons.battery_charging_full;
+    } else if (percent >= 90) {
       icon = Icons.battery_full;
     } else if (percent >= 60) {
       icon = Icons.battery_5_bar;
@@ -1226,7 +1332,7 @@ class _BatteryBadge extends StatelessWidget {
     }
     return Row(
       children: [
-        RotatedBox(quarterTurns: 1, child: Icon(icon, size: 22, color: kTextSoft)),
+        RotatedBox(quarterTurns: 1, child: Icon(icon, size: 22, color: charging ? kBlaugrau : kTextSoft)),
         const SizedBox(width: 4),
         Text('$percent %', style: const TextStyle(fontSize: 15, color: kTextSoft)),
       ],
@@ -1497,64 +1603,153 @@ class _TimeWheelSheetState extends State<TimeWheelSheet> {
 class InfoPage extends StatelessWidget {
   const InfoPage({super.key});
 
+  static const _steps = [
+    ('Startknopf drücken', 'Die App findet deine Maske und verbindet sich automatisch.'),
+    ('Weckzeit oder Timer einstellen', 'Zeit am Rad wählen und speichern – sie geht direkt an die Maske.'),
+    ('Maske aufsetzen und schlafen', 'Zu deiner Weckzeit ist es hell.'),
+  ];
+
+  static const _faq = [
+    (
+      Icons.bluetooth,
+      'Verbinden und Bluetooth-Zeit',
+      'Nach dem Druck auf den Startknopf ist Bluetooth an. Die App findet die Maske und verbindet sich '
+          'automatisch.\n\nAb der Verbindung hast du etwa 60 Sekunden Zeit zum Einstellen – der Balken in der '
+          'Masken-Karte zeigt die Restzeit. Danach schaltet die Maske Bluetooth ab, um Akku zu sparen.'
+    ),
+    (
+      Icons.alarm,
+      'Weckzeit und Timer',
+      'Uhrzeit: die Uhrzeit, zu der du wach sein möchtest. Timer: nach dieser Dauer bist du wach.\n\n'
+          'Jeder Wecker braucht mindestens 20 Minuten Vorlauf, damit der ganze Sonnenaufgang Platz hat. '
+          'Ein Timer geht deshalb ab 20 Minuten. Liegt eine Weckzeit weniger als 20 Minuten entfernt, gilt sie '
+          'für morgen – die App zeigt dann „morgen“ an.'
+    ),
+    (
+      Icons.wb_twilight,
+      'So weckt dich das Licht',
+      'Der Sonnenaufgang beginnt 19 Minuten vor deiner Weckzeit: Die LEDs werden 10 Minuten lang langsam '
+          'heller und bleiben dann auf voller Helligkeit. Eine Minute nach deiner Weckzeit gehen sie aus.\n\n'
+          'Stell deinen Ton-Wecker einfach auf deine Weckzeit.'
+    ),
+    (
+      Icons.touch_app_outlined,
+      'Licht vorzeitig ausschalten',
+      'Ein Druck auf den Startknopf während des Sonnenaufgangs schaltet das Licht aus und beendet den Wecker. '
+          'Die App gleicht das beim nächsten Verbinden ab.'
+    ),
+    (
+      Icons.battery_charging_full,
+      'Akku und Laden',
+      'Den Akkustand siehst du, sobald die Maske verbunden ist. Unter 25 % erinnert dich die App daran, die Maske '
+          'vor der Nacht zu laden.\n\nSteckt das Ladekabel, zeigt die App „lädt“ bzw. „voll geladen“. Eine volle '
+          'Ladung dauert etwa 1,5 Stunden; ein Sonnenaufgang braucht etwa ein Viertel des Akkus.'
+    ),
+    (
+      Icons.visibility_outlined,
+      'Weckzeit ohne Verbindung sehen',
+      'Die zuletzt gespeicherte Weckzeit bzw. der Timer bleibt auf der Startseite sichtbar, auch ohne Verbindung. '
+          'Zum Ändern oder Löschen muss die Maske verbunden sein.'
+    ),
+    (
+      Icons.layers_outlined,
+      'Mehrere Masken',
+      'Wische auf der Masken-Karte nach links oder rechts, um eine andere Maske auszuwählen. Gedrückt halten '
+          'entfernt eine Maske aus der App.'
+    ),
+  ];
+
   @override
   Widget build(BuildContext context) {
-    const items = [
-      (
-        'Wie verbinde ich die Schlafmaske?',
-        'Drück den Startknopf der Maske. Die App sucht automatisch und verbindet sich, sobald die Maske '
-            'gefunden wird.\n\nDanach hast du etwa 60 Sekunden Zeit zum Einstellen – dann schaltet die Maske '
-            'Bluetooth ab, um Akku zu sparen.'
-      ),
-      (
-        'Wie stelle ich den Lichtwecker ein?',
-        'Wähle unten „Uhrzeit“ (feste Weckzeit) oder „Timer“ (nach einer bestimmten Dauer), tippe auf den Button '
-            'und stell die Zeit am Rad ein. Mit „Speichern“ wird sie direkt an die Maske geschickt.\n\n'
-            'Jeder Wecker braucht mindestens 20 Minuten Vorlauf, damit der ganze Sonnenaufgang Platz hat: '
-            'Ein Timer geht deshalb ab 20 Minuten. Liegt eine Weckzeit weniger als 20 Minuten in der Zukunft, '
-            'gilt sie für morgen – die App zeigt das an.'
-      ),
-      (
-        'Wie weckt mich der Lichtwecker?',
-        'Die eingestellte Zeit ist die Uhrzeit, zu der du wach bist. Der Sonnenaufgang beginnt 19 Minuten vorher: '
-            'Die LEDs werden 10 Minuten lang langsam heller und bleiben dann auf voller Helligkeit. Eine Minute nach '
-            'deiner Weckzeit gehen sie aus.\n\nStell deinen Ton-Wecker einfach auf deine Weckzeit.'
-      ),
-      (
-        'Sehe ich meine Weckzeit auch ohne Verbindung?',
-        'Ja. Die zuletzt gespeicherte Weckzeit bzw. der Timer bleibt auf der Startseite sichtbar. Zum Ändern oder '
-            'Löschen muss die Maske verbunden sein.\n\nDer Akkustand wird beim Verbinden angezeigt. Unter 25 % '
-            'erinnert dich die App daran, die Maske vor der Nacht zu laden.'
-      ),
-      (
-        'Ich habe mehrere Masken.',
-        'Wische auf der Masken-Karte nach links oder rechts, um eine andere Maske auszuwählen. Gedrückt halten '
-            'entfernt eine Maske aus der App.'
-      ),
-    ];
-
     return Scaffold(
-      appBar: AppBar(title: const Text('Hilfe')),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-        children: [
-          for (final (q, a) in items)
-            Container(
-              margin: const EdgeInsets.only(bottom: 10),
-              decoration: BoxDecoration(color: kCard, borderRadius: BorderRadius.circular(16)),
-              child: Theme(
-                data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-                child: ExpansionTile(
-                  iconColor: kBlaugrau,
-                  collapsedIconColor: kBlaugrau,
-                  title: Text(q, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Colors.white)),
-                  childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                  expandedAlignment: Alignment.centerLeft,
-                  children: [Text(a, style: const TextStyle(fontSize: 15, height: 1.45, color: kTextSoft))],
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
+          children: [
+            Row(
+              children: [
+                _CircleIconButton(
+                  icon: Icons.arrow_back,
+                  label: 'Zurück',
+                  onTap: () => Navigator.pop(context),
                 ),
+                const SizedBox(width: 14),
+                const Text('Hilfe', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w600, letterSpacing: -0.5)),
+              ],
+            ),
+            const SizedBox(height: 24),
+            Container(
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(color: kCard, borderRadius: BorderRadius.circular(22)),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('SO FUNKTIONIERT’S',
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, letterSpacing: 2, color: kBlaugrau)),
+                  const SizedBox(height: 14),
+                  for (var i = 0; i < _steps.length; i++) ...[
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          width: 32,
+                          height: 32,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(color: kCardInner, borderRadius: BorderRadius.circular(16)),
+                          child: Text('${i + 1}',
+                              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: kBlaugrau)),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(_steps[i].$1,
+                                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Colors.white)),
+                              const SizedBox(height: 2),
+                              Text(_steps[i].$2, style: const TextStyle(fontSize: 14, height: 1.4, color: kTextSoft)),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (i < _steps.length - 1) const SizedBox(height: 14),
+                  ],
+                ],
               ),
             ),
-        ],
+            const SizedBox(height: 28),
+            const Padding(
+              padding: EdgeInsets.only(left: 4, bottom: 10),
+              child: Text('HÄUFIGE FRAGEN',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, letterSpacing: 2, color: kBlaugrau)),
+            ),
+            for (final (icon, q, a) in _faq)
+              Container(
+                margin: const EdgeInsets.only(bottom: 10),
+                decoration: BoxDecoration(color: kCard, borderRadius: BorderRadius.circular(18)),
+                clipBehavior: Clip.antiAlias,
+                child: Theme(
+                  data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+                  child: ExpansionTile(
+                    tilePadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                    iconColor: kBlaugrau,
+                    collapsedIconColor: kBlaugrau,
+                    leading: Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(color: kCardInner, borderRadius: BorderRadius.circular(12)),
+                      child: Icon(icon, size: 22, color: kBlaugrau),
+                    ),
+                    title: Text(q, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Colors.white)),
+                    childrenPadding: const EdgeInsets.fromLTRB(68, 0, 18, 18),
+                    expandedAlignment: Alignment.centerLeft,
+                    children: [Text(a, style: const TextStyle(fontSize: 15, height: 1.45, color: kTextSoft))],
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
