@@ -24,6 +24,7 @@ const kTextSoft = Color(0xFFC9D3D5);
 const kTextDim = Color(0xFF8E9A9D);
 const kOnAccent = Color(0xFF0A0F10);
 const kSelected = Color(0xFF2A3A3E);
+const kWarn = Color(0xFFE0A86A);
 
 const kDeviceName = 'Schlafmaske';
 const kUuidAlarm = 'abcdef03-1234-5678-1234-56789abcdef0';
@@ -33,6 +34,22 @@ const kUuidBattery = 'abcdef06-1234-5678-1234-56789abcdef0';
 /// Die Maske schaltet Bluetooth 60 s nach dem Start ab. Die App kennt den
 /// Startzeitpunkt nicht genau, deshalb wird ab dem Verbinden etwas knapper gerechnet.
 const kBleWindowSeconds = 55;
+
+/// Die Lichtsequenz dauert 20 min. Die eingestellte Weckzeit ist Minute 19 der Sequenz
+/// ("wach um"): der Sonnenaufgang startet also 19 min vorher.
+const kLeadMinutes = 19;
+
+/// Jeder Wecker braucht mindestens 20 min Vorlauf (Timer ab 20 min; Uhrzeit sonst morgen).
+const kMinLeadMinutes = 20;
+
+/// Ab hier warnt die App: vor der Nacht laden.
+const kLowBattery = 25;
+
+/// Nach einer Trennung kurz warten, bevor wieder gesucht wird. Ältere Firmware wirbt beim
+/// Abschalten noch einmal kurz – ein sofortiger Verbindungsversuch kann sie dann abstürzen lassen.
+const kReconnectPause = Duration(seconds: 5);
+
+const _systemChannel = MethodChannel('somnus/system');
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -112,6 +129,7 @@ class AlarmInfo {
 
   static Future<AlarmInfo> load(String id) async {
     final p = await SharedPreferences.getInstance();
+    await _migrateToWakeMeaning(p, id);
     final wake = p.getString('lastWakeTime_$id');
     final wakeTs = p.getInt('wakeTimestamp_$id');
     final minutes = p.getInt('lastTimerMinutes_$id');
@@ -124,9 +142,35 @@ class AlarmInfo {
     );
   }
 
-  static Future<AlarmInfo> saveWake(String id, int hour, int minute, DateTime wakeAt) async {
+  /// Bis Version 1.0.2 (Build 13) meinte die gespeicherte Zeit den Beginn des Sonnenaufgangs.
+  /// Seitdem meint sie den Zeitpunkt, zu dem man wach ist (19 min später). Alte Werte
+  /// werden einmalig umgerechnet, damit die Anzeige zur Maske passt.
+  static Future<void> _migrateToWakeMeaning(SharedPreferences p, String id) async {
+    if (p.getBool('alarmWakeMeaning_$id') ?? false) return;
+    final wake = p.getString('lastWakeTime_$id');
+    final wakeTs = p.getInt('wakeTimestamp_$id');
+    final minutes = p.getInt('lastTimerMinutes_$id');
+    if (wake != null) {
+      final parts = wake.split(':');
+      final h = int.tryParse(parts[0]);
+      final m = parts.length > 1 ? int.tryParse(parts[1]) : null;
+      if (h != null && m != null) {
+        final total = (h * 60 + m + kLeadMinutes) % (24 * 60);
+        await p.setString('lastWakeTime_$id', '${_two(total ~/ 60)}:${_two(total % 60)}');
+      }
+      if (wakeTs != null) {
+        await p.setInt('wakeTimestamp_$id', wakeTs + kLeadMinutes * 60000);
+      }
+    } else if (minutes != null) {
+      await p.setInt('lastTimerMinutes_$id', minutes + kLeadMinutes);
+    }
+    await p.setBool('alarmWakeMeaning_$id', true);
+  }
+
+  static Future<AlarmInfo> saveWake(String id, DateTime wakeAt) async {
     final p = await SharedPreferences.getInstance();
-    final text = '${_two(hour)}:${_two(minute)}';
+    final text = '${_two(wakeAt.hour)}:${_two(wakeAt.minute)}';
+    await p.setBool('alarmWakeMeaning_$id', true);
     await p.setString('lastWakeTime_$id', text);
     await p.setInt('wakeTimestamp_$id', wakeAt.millisecondsSinceEpoch);
     await p.remove('lastTimerMinutes_$id');
@@ -136,6 +180,7 @@ class AlarmInfo {
 
   static Future<AlarmInfo> saveTimer(String id, int minutes, DateTime start) async {
     final p = await SharedPreferences.getInstance();
+    await p.setBool('alarmWakeMeaning_$id', true);
     await p.setInt('lastTimerMinutes_$id', minutes);
     await p.setInt('timerStartTime_$id', start.millisecondsSinceEpoch);
     await p.remove('lastWakeTime_$id');
@@ -168,12 +213,28 @@ String formatCountdown(Duration d) {
   return '$h:$m:$s';
 }
 
-/// Nächster Zeitpunkt (zur vollen Minute), an dem die Uhr hour:minute zeigt –
-/// genau wie die Firmware rechnet.
-DateTime nextOccurrence(int hour, int minute, DateTime now) {
+/// Weckzeit ("wach um"): heute, wenn noch mindestens 20 min Vorlauf bleiben, sonst morgen.
+DateTime nextWake(int hour, int minute, DateTime now) {
   var t = DateTime(now.year, now.month, now.day, hour, minute);
-  if (!t.isAfter(now)) t = t.add(const Duration(days: 1));
+  if (t.difference(now) < const Duration(minutes: kMinLeadMinutes)) {
+    t = DateTime(now.year, now.month, now.day + 1, hour, minute);
+  }
   return t;
+}
+
+bool isSameDay(DateTime a, DateTime b) => a.year == b.year && a.month == b.month && a.day == b.day;
+
+/// Text, den die Firmware für eine Weckzeit erwartet: "HH:MM:SS|HH:MM" (aktuelle Uhrzeit | Startzeit).
+/// Die Firmware rechnet daraus nur den Abstand bis zum Start. Wir schicken deshalb eine
+/// "aktuelle Uhrzeit", die genau den echten Abstand ergibt – so stimmt es auch über eine
+/// Sommer-/Winterzeit-Umstellung hinweg und immer passend zu "heute"/"morgen" in der App.
+String wakePayload(DateTime start, DateTime now) {
+  var delta = start.difference(now).inSeconds;
+  if (delta < 1) delta = 1;
+  if (delta > 86399) delta = 86399; // die RTC kann höchstens 24 h vorausplanen
+  final startSec = start.hour * 3600 + start.minute * 60;
+  final cur = ((startSec - delta) % 86400 + 86400) % 86400;
+  return '${_two(cur ~/ 3600)}:${_two((cur % 3600) ~/ 60)}:${_two(cur % 60)}|${_two(start.hour)}:${_two(start.minute)}';
 }
 
 // ============================================================
@@ -219,6 +280,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   bool appVisible = true;
   bool requirementDialogOpen = false;
   bool requirementsOk = true;
+  DateTime scanPausedUntil = DateTime.fromMillisecondsSinceEpoch(0);
+  int androidSdk = 0; // 0 = unbekannt bzw. kein Android
 
   // ---------------- Lebenszyklus ----------------
 
@@ -339,6 +402,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   void _startScanLoop() {
     rescanTimer?.cancel();
     if (!appVisible || connected != null || connectingId != null || !requirementsOk) return;
+    final wait = scanPausedUntil.difference(DateTime.now());
+    if (wait > Duration.zero) {
+      rescanTimer = Timer(wait, _startScanLoop);
+      return;
+    }
     _scanOnce();
   }
 
@@ -448,6 +516,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         await device.disconnect();
       } catch (_) {}
       found.remove(id);
+      scanPausedUntil = DateTime.now().add(kReconnectPause);
       if (!mounted) return;
       setState(() => connectingId = null);
       _startScanLoop();
@@ -457,14 +526,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Future<void> _readBattery() async {
     final c = batteryChar;
     if (c == null) return;
+    // Erst lesen: Benachrichtigungen kann die Firmware nicht vollständig (es fehlt der
+    // passende Bluetooth-Eintrag), ein Fehler dort darf das Lesen nicht verhindern.
     try {
-      batterySub?.cancel();
-      batterySub = c.onValueReceived.listen(_onBatteryValue);
-      await c.setNotifyValue(true);
       final v = await c.read();
       _onBatteryValue(v);
     } catch (e) {
       debugPrint('Akku lesen fehlgeschlagen: $e');
+    }
+    try {
+      batterySub?.cancel();
+      batterySub = c.onValueReceived.listen(_onBatteryValue);
+      await c.setNotifyValue(true);
+    } catch (e) {
+      debugPrint('Akku-Benachrichtigungen nicht verfügbar: $e');
     }
   }
 
@@ -480,6 +555,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     connSub?.cancel();
     batterySub?.cancel();
     found.clear();
+    scanPausedUntil = DateTime.now().add(kReconnectPause);
     if (!mounted) return;
     setState(() {
       connected = null;
@@ -512,12 +588,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
     try {
       final now = DateTime.now();
-      final payload = '${_two(now.hour)}:${_two(now.minute)}:${_two(now.second)}|${_two(hour)}:${_two(minute)}';
-      await c.write(utf8.encode(payload));
-      final info = await AlarmInfo.saveWake(id, hour, minute, nextOccurrence(hour, minute, now));
+      final wakeAt = nextWake(hour, minute, now);
+      final start = wakeAt.subtract(const Duration(minutes: kLeadMinutes));
+      await c.write(utf8.encode(wakePayload(start, now)));
+      final info = await AlarmInfo.saveWake(id, wakeAt);
       if (!mounted) return;
       setState(() => alarms[id] = info);
-      _snack('✓ Weckzeit ${info.wakeTime} gespeichert');
+      final day = isSameDay(wakeAt, now) ? '' : 'morgen ';
+      _snack('✓ Weckzeit ${day}${info.wakeTime} gespeichert${_batteryNote()}');
       _showUsageHintOnce();
     } catch (e) {
       debugPrint('Weckzeit senden fehlgeschlagen: $e');
@@ -532,12 +610,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       _snack('Nicht gespeichert – die Maske ist nicht mehr verbunden.');
       return;
     }
+    if (minutes < kMinLeadMinutes) {
+      _snack('Der Timer muss mindestens $kMinLeadMinutes Minuten lang sein.');
+      return;
+    }
     try {
-      await c.write(utf8.encode(minutes.toString()));
+      // Die Maske startet den Sonnenaufgang nach (Timer − 19) min; nach Ablauf des Timers ist man wach.
+      await c.write(utf8.encode((minutes - kLeadMinutes).toString()));
       final info = await AlarmInfo.saveTimer(id, minutes, DateTime.now());
       if (!mounted) return;
       setState(() => alarms[id] = info);
-      _snack('✓ Timer ${formatHm(minutes)} gestartet');
+      _snack('✓ Timer ${formatHm(minutes)} gestartet${_batteryNote()}');
       _showUsageHintOnce();
     } catch (e) {
       debugPrint('Timer senden fehlgeschlagen: $e');
@@ -563,6 +646,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       _snack('Nicht gelöscht – bitte Maske neu starten und erneut versuchen.');
     }
   }
+
+  bool get batteryLow => connected != null && battery != null && battery! < kLowBattery;
+
+  String _batteryNote() => batteryLow ? ' · Akku $battery % – bitte vor der Nacht laden' : '';
 
   void _snack(String text) {
     if (!mounted) return;
@@ -590,7 +677,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       );
       if (r != null) await _sendWake(r[0], r[1]);
     } else {
-      final total = info.timerMinutes ?? 480;
+      var total = info.timerMinutes ?? 480;
+      if (total < kMinLeadMinutes) total = kMinLeadMinutes;
       final r = await showModalBottomSheet<List<int>>(
         context: context,
         backgroundColor: Colors.transparent,
@@ -625,17 +713,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   Future<void> _showUsageHintOnce() async {
     final p = await SharedPreferences.getInstance();
-    if (p.getBool('usageHintShownGlobal') ?? false) return;
-    await p.setBool('usageHintShownGlobal', true);
+    // Neuer Schlüssel: Der Hinweis erscheint nach der Änderung der Weckzeit-Bedeutung
+    // auch bei allen, die die App schon kennen, noch einmal.
+    if (p.getBool('usageHintShownV2') ?? false) return;
+    await p.setBool('usageHintShownV2', true);
     if (!mounted) return;
     showDialog(
       context: context,
       builder: (c) => AlertDialog(
         title: const Text('So weckt dich die Maske'),
         content: const Text(
-          'Zur Weckzeit werden die LEDs 10 Minuten lang langsam heller und bleiben danach '
-          '10 Minuten auf voller Helligkeit.\n\n'
-          'Stell zusätzlich einen akustischen Wecker, der kurz vor dem Ausgehen der LEDs klingelt.',
+          'Die eingestellte Zeit ist die Uhrzeit, zu der du wach bist.\n\n'
+          'Der Sonnenaufgang beginnt 19 Minuten vorher: Die LEDs werden 10 Minuten lang langsam '
+          'heller und bleiben dann auf voller Helligkeit. Eine Minute nach deiner Weckzeit gehen sie aus.\n\n'
+          'Stell deinen Ton-Wecker einfach auf deine Weckzeit.',
         ),
         actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('Verstanden'))],
       ),
@@ -643,6 +734,19 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   // ---------------- Bluetooth / Standort prüfen ----------------
+
+  /// Bis Android 11 braucht die Bluetooth-Suche Standort-Freigabe; ab Android 12 nicht mehr
+  /// (dort reicht die Berechtigung "Geräte in der Nähe").
+  Future<bool> _androidNeedsLocation() async {
+    if (androidSdk == 0) {
+      try {
+        androidSdk = await _systemChannel.invokeMethod<int>('sdkInt') ?? 0;
+      } catch (_) {
+        androidSdk = 0;
+      }
+    }
+    return androidSdk == 0 || androidSdk <= 30;
+  }
 
   Future<void> _checkRequirements() async {
     BluetoothAdapterState adapter;
@@ -659,7 +763,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
     var locServiceOn = true;
     var locPermission = true;
-    if (Platform.isAndroid) {
+    final needsLocation = Platform.isAndroid && await _androidNeedsLocation();
+    if (needsLocation) {
       locServiceOn = await Geolocator.isLocationServiceEnabled();
       final perm = await Geolocator.checkPermission();
       locPermission = perm == LocationPermission.always || perm == LocationPermission.whileInUse;
@@ -686,7 +791,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _RequirementRow(ok: btOn, label: 'Bluetooth', hint: 'Bluetooth einschalten'),
-            if (Platform.isAndroid) ...[
+            if (needsLocation) ...[
               const SizedBox(height: 10),
               _RequirementRow(ok: locServiceOn, label: 'Standort', hint: 'Standort einschalten'),
               const SizedBox(height: 10),
@@ -779,7 +884,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     return Column(
       children: [
         SizedBox(
-          height: connected != null ? 152 : 166,
+          height: connected != null ? (batteryLow ? 198 : 152) : 166,
           child: PageView.builder(
             controller: pageController,
             itemCount: ids.length,
@@ -810,6 +915,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           : MaskState.searching,
                   battery: isThis ? battery : null,
                   bleLeft: isThis ? left : null,
+                  lowBattery: isThis && batteryLow,
                   hint: isThis ? null : 'Drück den Startknopf der Maske – die App verbindet sich automatisch.',
                 ),
               );
@@ -851,7 +957,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       final at = info.wakeAt;
       if (at != null && now.isBefore(at)) {
         final left = at.difference(now);
-        sub = 'in ${formatHm((left.inSeconds / 60).ceil())}';
+        final inText = 'in ${formatHm((left.inSeconds / 60).ceil())}';
+        sub = isSameDay(at, now) ? inText : 'morgen · $inText';
         active = true;
       } else {
         sub = 'Weckzeit abgelaufen';
@@ -898,11 +1005,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         ),
         const SizedBox(height: 6),
         Text(sub, style: TextStyle(fontSize: 16, color: dim ? kTextDim : kTextSoft)),
-        if (active) ...[
-          const SizedBox(height: 10),
-          const Text('10 min heller werden · 10 min volle Helligkeit',
-              style: TextStyle(fontSize: 13, color: kTextDim)),
-        ],
       ],
     );
   }
@@ -978,6 +1080,7 @@ class _MaskCard extends StatelessWidget {
   final int? battery;
   final int? bleLeft;
   final String? hint;
+  final bool lowBattery;
 
   const _MaskCard({
     required this.title,
@@ -986,6 +1089,7 @@ class _MaskCard extends StatelessWidget {
     this.battery,
     this.bleLeft,
     this.hint,
+    this.lowBattery = false,
   });
 
   @override
@@ -1064,6 +1168,23 @@ class _MaskCard extends StatelessWidget {
               bleLeft! > 0 ? 'Bluetooth aktiv · noch ca. $bleLeft s zum Einstellen' : 'Bluetooth der Maske schaltet gleich ab',
               style: const TextStyle(fontSize: 13, color: kTextDim),
             ),
+            if (lowBattery) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(color: kHint, borderRadius: BorderRadius.circular(14)),
+                child: const Row(
+                  children: [
+                    Icon(Icons.battery_alert, size: 20, color: kWarn),
+                    SizedBox(width: 10),
+                    Expanded(
+                      child: Text('Akku niedrig – bitte vor der Nacht laden',
+                          style: TextStyle(fontSize: 14, color: kTextSoft)),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ] else if (hint != null)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -1238,12 +1359,20 @@ class _TimeWheelSheetState extends State<TimeWheelSheet> {
     final now = DateTime.now();
     if (widget.isTimer) {
       final total = hour * 60 + minute;
-      if (total == 0) return 'Bitte eine Dauer wählen';
+      if (total < kMinLeadMinutes) return 'Mindestens $kMinLeadMinutes Minuten';
       final end = now.add(Duration(minutes: total));
-      return 'Lichtwecker startet um ${_two(end.hour)}:${_two(end.minute)}';
+      final day = isSameDay(end, now) ? '' : 'morgen ';
+      return 'Wach ${day}um ${_two(end.hour)}:${_two(end.minute)}';
     }
-    final at = nextOccurrence(hour, minute, now);
-    return 'Lichtwecker startet in ${formatHm((at.difference(now).inSeconds / 60).ceil())}';
+    final at = nextWake(hour, minute, now);
+    final inText = 'in ${formatHm((at.difference(now).inSeconds / 60).ceil())}';
+    if (isSameDay(at, now)) return 'Heute · $inText';
+    // Für heute zu knapp (weniger als 20 min Vorlauf) oder Uhrzeit schon vorbei → morgen.
+    final today = DateTime(now.year, now.month, now.day, hour, minute);
+    if (today.isAfter(now)) {
+      return 'Morgen – für heute zu knapp (mind. $kMinLeadMinutes Min. Vorlauf)';
+    }
+    return 'Morgen · $inText';
   }
 
   Widget wheel(FixedExtentScrollController ctrl, int count, ValueChanged<int> onChanged, String unit) {
@@ -1269,7 +1398,7 @@ class _TimeWheelSheetState extends State<TimeWheelSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final valid = !widget.isTimer || hour * 60 + minute > 0;
+    final valid = !widget.isTimer || hour * 60 + minute >= kMinLeadMinutes;
     return Container(
       decoration: const BoxDecoration(
         color: kCard,
@@ -1292,7 +1421,7 @@ class _TimeWheelSheetState extends State<TimeWheelSheet> {
               style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600, color: Colors.white)),
           const SizedBox(height: 4),
           Text(
-            widget.isTimer ? 'Nach dieser Zeit wird es langsam hell.' : 'Ab dieser Uhrzeit wird es langsam hell.',
+            widget.isTimer ? 'Nach dieser Zeit bist du wach.' : 'Zu dieser Uhrzeit bist du wach.',
             style: const TextStyle(fontSize: 14, color: kTextDim),
           ),
           const SizedBox(height: 12),
@@ -1380,17 +1509,22 @@ class InfoPage extends StatelessWidget {
       (
         'Wie stelle ich den Lichtwecker ein?',
         'Wähle unten „Uhrzeit“ (feste Weckzeit) oder „Timer“ (nach einer bestimmten Dauer), tippe auf den Button '
-            'und stell die Zeit am Rad ein. Mit „Speichern“ wird sie direkt an die Maske geschickt.'
+            'und stell die Zeit am Rad ein. Mit „Speichern“ wird sie direkt an die Maske geschickt.\n\n'
+            'Jeder Wecker braucht mindestens 20 Minuten Vorlauf, damit der ganze Sonnenaufgang Platz hat: '
+            'Ein Timer geht deshalb ab 20 Minuten. Liegt eine Weckzeit weniger als 20 Minuten in der Zukunft, '
+            'gilt sie für morgen – die App zeigt das an.'
       ),
       (
         'Wie weckt mich der Lichtwecker?',
-        'Zur Weckzeit werden die LEDs 10 Minuten lang langsam heller und bleiben danach 10 Minuten auf voller '
-            'Helligkeit.\n\nStell zusätzlich einen akustischen Wecker, der kurz vor dem Ausgehen der LEDs klingelt.'
+        'Die eingestellte Zeit ist die Uhrzeit, zu der du wach bist. Der Sonnenaufgang beginnt 19 Minuten vorher: '
+            'Die LEDs werden 10 Minuten lang langsam heller und bleiben dann auf voller Helligkeit. Eine Minute nach '
+            'deiner Weckzeit gehen sie aus.\n\nStell deinen Ton-Wecker einfach auf deine Weckzeit.'
       ),
       (
         'Sehe ich meine Weckzeit auch ohne Verbindung?',
         'Ja. Die zuletzt gespeicherte Weckzeit bzw. der Timer bleibt auf der Startseite sichtbar. Zum Ändern oder '
-            'Löschen muss die Maske verbunden sein.'
+            'Löschen muss die Maske verbunden sein.\n\nDer Akkustand wird beim Verbinden angezeigt. Unter 25 % '
+            'erinnert dich die App daran, die Maske vor der Nacht zu laden.'
       ),
       (
         'Ich habe mehrere Masken.',
