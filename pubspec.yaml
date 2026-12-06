@@ -1,7 +1,7 @@
 name: somnus
 description: "App zur Steuerung der Schlafmaske mit Lichtwecker (iOS und Android)"
 publish_to: 'none' 
-version: 1.0.2+18
+version: 1.0.2+19
 
 environment:
   sdk: ^3.7.0
@@ -34,3 +34,5 @@ flutter_icons:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/logo_card.png

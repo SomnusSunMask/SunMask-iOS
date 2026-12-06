@@ -1368,15 +1368,21 @@ class _MaskCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(
-                  color: connected ? kCardInner : const Color(0xFF1A2224),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Icon(Icons.bedtime_outlined, color: connected ? kBlaugrau : const Color(0xFF5E6E72)),
-              ),
+              // Verbunden: Somnus-Logo; nicht verbunden: Mond
+              connected
+                  ? ClipRRect(
+                      borderRadius: BorderRadius.circular(14),
+                      child: Image.asset('assets/logo_card.png', width: 48, height: 48, semanticLabel: 'Somnus'),
+                    )
+                  : Container(
+                      width: 48,
+                      height: 48,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1A2224),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: const Icon(Icons.bedtime_outlined, color: Color(0xFF5E6E72)),
+                    ),
               const SizedBox(width: 14),
               Expanded(
                 child: Column(
