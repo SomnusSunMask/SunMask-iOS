@@ -32,6 +32,9 @@ const kUuidTimer = 'abcdef04-1234-5678-1234-56789abcdef0';
 const kUuidBattery = 'abcdef06-1234-5678-1234-56789abcdef0';
 /// Ab Firmware v5: "L|A" – Laden (0 kein Kabel, 1 lädt, 2 voll) | Wecker (0 keiner, 1 gestellt, 2 Licht läuft)
 const kUuidStatus = 'abcdef07-1234-5678-1234-56789abcdef0';
+/// Ab Firmware v6: eigener Name der Maske (lesen/schreiben, max. 20 Byte)
+const kUuidName = 'abcdef08-1234-5678-1234-56789abcdef0';
+const kMaxNameBytes = 20;
 
 /// Die Maske schaltet Bluetooth 60 s nach dem Start ab. Die App kennt den
 /// Startzeitpunkt nicht genau, deshalb wird ab dem Verbinden etwas knapper gerechnet.
@@ -266,6 +269,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   BluetoothCharacteristic? timerChar;
   BluetoothCharacteristic? batteryChar;
   BluetoothCharacteristic? statusChar;
+  BluetoothCharacteristic? nameChar;
   int? battery;
   int? chargeState; // 0 kein Kabel, 1 lädt, 2 voll; null = Firmware meldet es nicht
   int? maskAlarm; // 0 keiner, 1 gestellt, 2 Licht läuft; null = unbekannt
@@ -379,10 +383,129 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   String maskLabel(String id) {
+    final custom = knownNames[id];
+    if (custom != null && custom.isNotEmpty && custom != kDeviceName) return custom;
     if (maskIds.length <= 1) return kDeviceName;
     final short = id.replaceAll(RegExp('[^A-Za-z0-9]'), '');
     final tail = short.length >= 4 ? short.substring(short.length - 4) : short;
     return '$kDeviceName · ${tail.toUpperCase()}';
+  }
+
+  /// Name abgleichen: Wurde in der App umbenannt, während die Maske nicht verbunden war,
+  /// wird der Name jetzt an die Maske geschickt; sonst gilt der Name aus der Maske.
+  /// Ohne Namens-Kanal (ältere Firmware) bleibt der Name nur in der App.
+  Future<void> _syncName(String id, BluetoothCharacteristic? c) async {
+    if (c == null) return;
+    final p = await SharedPreferences.getInstance();
+    final pending = p.getString('pendingName_$id');
+    try {
+      if (pending != null) {
+        await c.write(utf8.encode(pending));
+        await p.remove('pendingName_$id');
+        knownNames[id] = pending.isEmpty ? kDeviceName : pending;
+      } else {
+        final v = utf8.decode(await c.read(), allowMalformed: true).trim();
+        knownNames[id] = v.isEmpty ? kDeviceName : v;
+      }
+      await _saveKnownDevices();
+    } catch (e) {
+      debugPrint('Name abgleichen fehlgeschlagen: $e');
+    }
+  }
+
+  Future<void> _maskMenu(String id) async {
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (c) => Container(
+        decoration: const BoxDecoration(color: kCard, borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+        padding: EdgeInsets.fromLTRB(12, 12, 12, 16 + MediaQuery.of(c).padding.bottom),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 40,
+              height: 5,
+              decoration: BoxDecoration(color: kBorder, borderRadius: BorderRadius.circular(3)),
+            ),
+            const SizedBox(height: 12),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Text(maskLabel(id),
+                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: Colors.white)),
+            ),
+            ListTile(
+              leading: const Icon(Icons.edit_outlined, color: kBlaugrau),
+              title: const Text('Umbenennen', style: TextStyle(color: Colors.white, fontSize: 16)),
+              onTap: () => Navigator.pop(c, 'rename'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.delete_outline, color: kBlaugrau),
+              title: const Text('Aus der App entfernen', style: TextStyle(color: Colors.white, fontSize: 16)),
+              onTap: () => Navigator.pop(c, 'forget'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (choice == 'rename') await _renameMask(id);
+    if (choice == 'forget') await _forgetMask(id);
+  }
+
+  Future<void> _renameMask(String id) async {
+    final current = knownNames[id];
+    final ctrl = TextEditingController(text: (current == null || current == kDeviceName) ? '' : current);
+    final result = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Maske umbenennen'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          style: const TextStyle(color: Colors.white),
+          cursorColor: kBlaugrau,
+          inputFormatters: [_Utf8LengthFormatter(kMaxNameBytes)],
+          decoration: const InputDecoration(
+            hintText: kDeviceName,
+            hintStyle: TextStyle(color: kTextDim),
+            helperText: 'Leer lassen für „Schlafmaske“',
+            helperStyle: TextStyle(color: kTextDim),
+            enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: kBorder)),
+            focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: kBlaugrau)),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Abbrechen')),
+          TextButton(onPressed: () => Navigator.pop(c, ctrl.text.trim()), child: const Text('Speichern')),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (result == null) return;
+
+    setState(() => knownNames[id] = result.isEmpty ? kDeviceName : result);
+    await _saveKnownDevices();
+
+    final isThis = connected?.remoteId.str == id;
+    final c = isThis ? nameChar : null;
+    if (c != null) {
+      try {
+        await c.write(utf8.encode(result));
+        _snack('✓ Name in der Maske gespeichert');
+        return;
+      } catch (e) {
+        debugPrint('Name senden fehlgeschlagen: $e');
+      }
+    }
+    if (isThis && nameChar == null) {
+      // Ältere Firmware ohne Namens-Kanal: Name nur in dieser App
+      _snack('✓ Name gespeichert (nur in dieser App)');
+      return;
+    }
+    // Nicht verbunden: beim nächsten Verbinden an die Maske schicken
+    final p = await SharedPreferences.getInstance();
+    await p.setString('pendingName_$id', result);
+    _snack('✓ Name gespeichert – wird beim nächsten Verbinden an die Maske übertragen');
   }
 
   Future<void> _forgetMask(String id) async {
@@ -483,7 +606,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       await device.connect(timeout: const Duration(seconds: 6));
       final services = await device.discoverServices();
 
-      BluetoothCharacteristic? a, t, b, st;
+      BluetoothCharacteristic? a, t, b, st, nm;
       for (final s in services) {
         for (final c in s.characteristics) {
           final u = c.uuid.toString().toLowerCase();
@@ -491,12 +614,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           if (u == kUuidTimer) t = c;
           if (u == kUuidBattery) b = c;
           if (u == kUuidStatus) st = c;
+          if (u == kUuidName) nm = c;
         }
       }
       if (a == null || t == null) throw Exception('Charakteristiken nicht gefunden');
 
       if (!knownIds.contains(id)) knownIds.add(id);
-      knownNames[id] = kDeviceName;
+      knownNames.putIfAbsent(id, () => kDeviceName);
+      await _syncName(id, nm);
       await _saveKnownDevices();
       alarms[id] = await AlarmInfo.load(id);
 
@@ -512,6 +637,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         timerChar = t;
         batteryChar = b;
         statusChar = st;
+        nameChar = nm;
         chargeState = null;
         maskAlarm = null;
         battery = null;
@@ -634,6 +760,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       timerChar = null;
       batteryChar = null;
       statusChar = null;
+      nameChar = null;
       chargeState = null;
       maskAlarm = null;
       connectedAt = null;
@@ -979,7 +1106,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               final elapsed = connectedAt == null ? 0 : DateTime.now().difference(connectedAt!).inSeconds;
               final left = (kBleWindowSeconds - elapsed).clamp(0, kBleWindowSeconds).toInt();
               return GestureDetector(
-                onLongPress: knownIds.contains(mid) ? () => _forgetMask(mid) : null,
+                onLongPress: knownIds.contains(mid) ? () => _maskMenu(mid) : null,
                 child: _MaskCard(
                   title: maskLabel(mid),
                   status: isThis
@@ -1653,9 +1780,10 @@ class InfoPage extends StatelessWidget {
     ),
     (
       Icons.layers_outlined,
-      'Mehrere Masken',
-      'Wische auf der Masken-Karte nach links oder rechts, um eine andere Maske auszuwählen. Gedrückt halten '
-          'entfernt eine Maske aus der App.'
+      'Masken umbenennen und mehrere Masken',
+      'Halte die Masken-Karte gedrückt, um die Maske umzubenennen oder aus der App zu entfernen. Der Name wird in '
+          'der Maske gespeichert, so sehen ihn auch andere Handys.\n\nHast du mehrere Masken, wische auf der Karte '
+          'nach links oder rechts, um eine andere auszuwählen.'
     ),
   ];
 
@@ -1721,7 +1849,7 @@ class InfoPage extends StatelessWidget {
             const SizedBox(height: 28),
             const Padding(
               padding: EdgeInsets.only(left: 4, bottom: 10),
-              child: Text('HÄUFIGE FRAGEN',
+              child: Text('GUT ZU WISSEN',
                   style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, letterSpacing: 2, color: kBlaugrau)),
             ),
             for (final (icon, q, a) in _faq)
@@ -1752,5 +1880,17 @@ class InfoPage extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// Begrenzt einen Text auf eine Anzahl Bytes (UTF-8), damit Umlaute nicht zu lang werden.
+class _Utf8LengthFormatter extends TextInputFormatter {
+  final int maxBytes;
+  _Utf8LengthFormatter(this.maxBytes);
+
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+    if (utf8.encode(newValue.text).length <= maxBytes) return newValue;
+    return oldValue;
   }
 }
