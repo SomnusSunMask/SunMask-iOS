@@ -1200,6 +1200,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         now.isBefore(wakeMoment.add(const Duration(minutes: 1)));
     final maskSaysLight = connected != null && maskAlarm == 2;
     final maskSaysNone = connected != null && maskAlarm == 0;
+    if (info.isEmpty && connected != null && maskAlarm == 1) {
+      // Wecker wurde z. B. von einem anderen Handy gestellt – die Uhrzeit kennt nur die Maske.
+      sub = 'Auf der Maske ist ein Wecker gestellt';
+      dim = false;
+    }
     if (maskSaysLight || (inLocalWindow && !maskSaysNone)) {
       sub = 'Sonnenaufgang läuft';
       dim = false;
@@ -1277,7 +1282,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         ),
         SizedBox(
           height: 44,
-          child: isConnected && !info.isEmpty
+          child: isConnected && (!info.isEmpty || maskAlarm == 1 || maskAlarm == 2)
               ? TextButton(
                   style: TextButton.styleFrom(foregroundColor: kTextDim, textStyle: const TextStyle(fontSize: 15)),
                   onPressed: _clear,
