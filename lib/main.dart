@@ -595,7 +595,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (!mounted) return;
       setState(() => alarms[id] = info);
       final day = isSameDay(wakeAt, now) ? '' : 'morgen ';
-      _snack('✓ Weckzeit ${day}${info.wakeTime} gespeichert${_batteryNote()}');
+      _snack('✓ Weckzeit $day${info.wakeTime} gespeichert${_batteryNote()}');
       _showUsageHintOnce();
     } catch (e) {
       debugPrint('Weckzeit senden fehlgeschlagen: $e');
