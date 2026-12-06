@@ -57,5 +57,7 @@
 	<string>Diese App benötigt deinen Standort, um Bluetooth-Geräte in der Nähe zu finden.</string>
         <key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
         <string>Diese App benötigt Zugriff auf deinen Standort, um Bluetooth-Geräte zuverlässig in der Nähe zu erkennen.</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 </dict>
 </plist>

@@ -1,24 +1,49 @@
-import 'package:flutter_localizations/flutter_localizations.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
+import 'dart:ui' show FontFeature;
+
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
-import 'package:intl/intl.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+// ============================================================
+// Farben und Konstanten
+// ============================================================
+
+const kBlaugrau = Color(0xFF7A9CA3);
+const kCard = Color(0xFF12181A);
+const kCardInner = Color(0xFF1E2A2D);
+const kHint = Color(0xFF0C1112);
+const kTrack = Color(0xFF243033);
+const kBorder = Color(0xFF2C3A3D);
+const kTextSoft = Color(0xFFC9D3D5);
+const kTextDim = Color(0xFF8E9A9D);
+const kOnAccent = Color(0xFF0A0F10);
+const kSelected = Color(0xFF2A3A3E);
+
+const kDeviceName = 'Schlafmaske';
+const kUuidAlarm = 'abcdef03-1234-5678-1234-56789abcdef0';
+const kUuidTimer = 'abcdef04-1234-5678-1234-56789abcdef0';
+const kUuidBattery = 'abcdef06-1234-5678-1234-56789abcdef0';
+
+/// Die Maske schaltet Bluetooth 60 s nach dem Start ab. Die App kennt den
+/// Startzeitpunkt nicht genau, deshalb wird ab dem Verbinden etwas knapper gerechnet.
+const kBleWindowSeconds = 55;
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  SystemChrome.setPreferredOrientations([
-    DeviceOrientation.portraitUp,
-  ]).then((_) {
+  SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]).then((_) {
     SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
       statusBarColor: Colors.black,
       systemNavigationBarColor: Colors.black,
       systemNavigationBarIconBrightness: Brightness.light,
       statusBarIconBrightness: Brightness.light,
+      statusBarBrightness: Brightness.dark,
     ));
     runApp(const MyApp());
   });
@@ -29,1849 +54,1374 @@ class MyApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const blaugrau = Color(0xFF7A9CA3);
-
     return MaterialApp(
-      title: 'Schlafmaske',
+      title: 'Somnus',
+      debugShowCheckedModeBanner: false,
       theme: ThemeData(
-        primarySwatch: Colors.blue,
+        brightness: Brightness.dark,
         scaffoldBackgroundColor: Colors.black,
+        colorScheme: const ColorScheme.dark(
+          primary: kBlaugrau,
+          onPrimary: kOnAccent,
+          surface: kCard,
+          onSurface: Colors.white,
+        ),
         appBarTheme: const AppBarTheme(
           backgroundColor: Colors.black,
-          iconTheme: IconThemeData(color: blaugrau),
-          titleTextStyle: TextStyle(color: blaugrau, fontSize: 20),
-        ),
-        iconTheme: const IconThemeData(color: blaugrau),
-        textTheme: const TextTheme(
-          bodyLarge: TextStyle(color: blaugrau),
-          bodyMedium: TextStyle(color: blaugrau),
-          titleLarge: TextStyle(color: blaugrau),
-          titleMedium: TextStyle(color: blaugrau),
-          titleSmall: TextStyle(color: blaugrau),
-          labelLarge: TextStyle(color: blaugrau),
-          labelMedium: TextStyle(color: blaugrau),
-          labelSmall: TextStyle(color: blaugrau),
-        ),
-        elevatedButtonTheme: ElevatedButtonThemeData(
-          style: ElevatedButton.styleFrom(
-            backgroundColor: blaugrau,
-            foregroundColor: Colors.white,
-          ),
-        ),
-        textButtonTheme: TextButtonThemeData(
-          style: TextButton.styleFrom(
-            foregroundColor: blaugrau,
-          ),
-        ),
-        outlinedButtonTheme: OutlinedButtonThemeData(
-          style: OutlinedButton.styleFrom(
-            foregroundColor: blaugrau,
-          ),
-        ),
-        expansionTileTheme: ExpansionTileThemeData(
-        iconColor: Color(0xFF7A9CA3), // Blaugrau für den Standard-Pfeil
-       ),
-        progressIndicatorTheme: const ProgressIndicatorThemeData(
-          color: blaugrau,
+          foregroundColor: Colors.white,
+          elevation: 0,
         ),
         snackBarTheme: const SnackBarThemeData(
           backgroundColor: Colors.white,
-          contentTextStyle: TextStyle(color: Colors.black),
+          contentTextStyle: TextStyle(color: Colors.black, fontSize: 15),
+          behavior: SnackBarBehavior.floating,
         ),
-        dialogTheme: const DialogThemeData(
-          backgroundColor: Colors.black,
-          titleTextStyle: TextStyle(color: blaugrau, fontSize: 20),
-          contentTextStyle: TextStyle(color: blaugrau),
+        dialogTheme: DialogThemeData(
+          backgroundColor: kCard,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          titleTextStyle: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w600),
+          contentTextStyle: const TextStyle(color: kTextSoft, fontSize: 15, height: 1.4),
         ),
-        timePickerTheme: const TimePickerThemeData(
-          backgroundColor: Colors.black,
-          dialHandColor: blaugrau,
-          dialTextColor: Colors.white,
-          entryModeIconColor: blaugrau,
-          hourMinuteTextColor: Colors.white,
-          hourMinuteColor: blaugrau,
-          hourMinuteTextStyle: TextStyle(color: blaugrau, fontSize: 18),
-          helpTextStyle: TextStyle(color: blaugrau),
-          dayPeriodColor: blaugrau,
-          dayPeriodTextColor: Colors.white,
-        ),
-        textSelectionTheme: const TextSelectionThemeData(
-          cursorColor: blaugrau,
-          selectionColor: Color(0x807A9CA3),
-          selectionHandleColor: blaugrau,
-        ),
-        inputDecorationTheme: const InputDecorationTheme(
-          labelStyle: TextStyle(color: blaugrau),
-          floatingLabelStyle: TextStyle(color: blaugrau),
-          hintStyle: TextStyle(color: blaugrau),
+        textButtonTheme: TextButtonThemeData(
+          style: TextButton.styleFrom(foregroundColor: kBlaugrau),
         ),
       ),
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      supportedLocales: const [
-        Locale('de', ''),
-      ],
-      home: const BLEHomePage(),
+      supportedLocales: const [Locale('de', '')],
+      home: const HomePage(),
     );
   }
 }
 
-class BLEHomePage extends StatefulWidget {
-  const BLEHomePage({super.key});
+// ============================================================
+// Gespeicherter Lichtwecker einer Maske
+// (gleiche Schlüssel wie in früheren Versionen, damit nichts verloren geht)
+// ============================================================
 
-  @override
-  State<BLEHomePage> createState() => _BLEHomePageState();
+class AlarmInfo {
+  final String? wakeTime; // "HH:mm"
+  final DateTime? wakeAt;
+  final int? timerMinutes;
+  final DateTime? timerStart;
+
+  const AlarmInfo({this.wakeTime, this.wakeAt, this.timerMinutes, this.timerStart});
+
+  bool get hasWake => wakeTime != null;
+  bool get hasTimer => timerMinutes != null && timerStart != null;
+  bool get isEmpty => !hasWake && !hasTimer;
+  DateTime? get timerEnd => hasTimer ? timerStart!.add(Duration(minutes: timerMinutes!)) : null;
+
+  static Future<AlarmInfo> load(String id) async {
+    final p = await SharedPreferences.getInstance();
+    final wake = p.getString('lastWakeTime_$id');
+    final wakeTs = p.getInt('wakeTimestamp_$id');
+    final minutes = p.getInt('lastTimerMinutes_$id');
+    final start = p.getInt('timerStartTime_$id');
+    return AlarmInfo(
+      wakeTime: wake,
+      wakeAt: (wake != null && wakeTs != null) ? DateTime.fromMillisecondsSinceEpoch(wakeTs) : null,
+      timerMinutes: (wake == null) ? minutes : null,
+      timerStart: (wake == null && start != null) ? DateTime.fromMillisecondsSinceEpoch(start) : null,
+    );
+  }
+
+  static Future<AlarmInfo> saveWake(String id, int hour, int minute, DateTime wakeAt) async {
+    final p = await SharedPreferences.getInstance();
+    final text = '${_two(hour)}:${_two(minute)}';
+    await p.setString('lastWakeTime_$id', text);
+    await p.setInt('wakeTimestamp_$id', wakeAt.millisecondsSinceEpoch);
+    await p.remove('lastTimerMinutes_$id');
+    await p.remove('timerStartTime_$id');
+    return AlarmInfo(wakeTime: text, wakeAt: wakeAt);
+  }
+
+  static Future<AlarmInfo> saveTimer(String id, int minutes, DateTime start) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setInt('lastTimerMinutes_$id', minutes);
+    await p.setInt('timerStartTime_$id', start.millisecondsSinceEpoch);
+    await p.remove('lastWakeTime_$id');
+    await p.remove('wakeTimestamp_$id');
+    return AlarmInfo(timerMinutes: minutes, timerStart: start);
+  }
+
+  static Future<void> clear(String id) async {
+    final p = await SharedPreferences.getInstance();
+    for (final k in ['lastWakeTime_', 'wakeTimestamp_', 'lastTimerMinutes_', 'timerStartTime_', 'wakeTimeExpired_']) {
+      await p.remove('$k$id');
+    }
+  }
 }
 
-class _BLEHomePageState extends State<BLEHomePage> with WidgetsBindingObserver {
-  final List<BluetoothDevice> devices = [];
-  final Set<BluetoothDevice> loadingDevices = {};
-  List<String> storedDevices = [];
-  Map<String, String> storedDeviceNames = {};
-  BluetoothDevice? selectedDevice;
-  bool isRequirementDialogOpen = false;
+String _two(int v) => v.toString().padLeft(2, '0');
 
-  bool isShowingConnectionError = false;
-  DateTime lastConnectionErrorTime = DateTime.fromMillisecondsSinceEpoch(0);
+String formatHm(int minutes) {
+  final h = minutes ~/ 60;
+  final m = minutes % 60;
+  if (h == 0) return '$m min';
+  if (m == 0) return '$h h';
+  return '$h h $m min';
+}
+
+String formatCountdown(Duration d) {
+  final h = d.inHours;
+  final m = _two(d.inMinutes.remainder(60));
+  final s = _two(d.inSeconds.remainder(60));
+  return '$h:$m:$s';
+}
+
+/// Nächster Zeitpunkt (zur vollen Minute), an dem die Uhr hour:minute zeigt –
+/// genau wie die Firmware rechnet.
+DateTime nextOccurrence(int hour, int minute, DateTime now) {
+  var t = DateTime(now.year, now.month, now.day, hour, minute);
+  if (!t.isAfter(now)) t = t.add(const Duration(days: 1));
+  return t;
+}
+
+// ============================================================
+// Startseite (die einzige Seite)
+// ============================================================
+
+class HomePage extends StatefulWidget {
+  const HomePage({super.key});
+
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
+  // Bekannte Masken (früher verbunden)
+  List<String> knownIds = [];
+  Map<String, String> knownNames = {};
+
+  // Gerade gefundene Masken
+  final Map<String, BluetoothDevice> found = {};
+
+  // Verbindung
+  BluetoothDevice? connected;
+  BluetoothCharacteristic? alarmChar;
+  BluetoothCharacteristic? timerChar;
+  BluetoothCharacteristic? batteryChar;
+  int? battery;
+  DateTime? connectedAt;
+  String? connectingId;
+  bool userDisconnect = false;
+
+  // Anzeige
+  final Map<String, AlarmInfo> alarms = {};
+  int pageIndex = 0;
+  int mode = 0; // 0 = Uhrzeit, 1 = Timer
+  final PageController pageController = PageController();
+
+  StreamSubscription<List<ScanResult>>? scanSub;
+  StreamSubscription<BluetoothConnectionState>? connSub;
+  StreamSubscription<List<int>>? batterySub;
+  Timer? ticker;
+  Timer? rescanTimer;
+  bool appVisible = true;
+  bool requirementDialogOpen = false;
+  bool requirementsOk = true;
+
+  // ---------------- Lebenszyklus ----------------
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    showAppIntroIfFirstStart();
-    loadKnownDevices();
-    checkBluetoothAndLocation();
-    scanForDevices();
-  }
-
-  @override
-void dispose() {
-  WidgetsBinding.instance.removeObserver(this);
-  super.dispose();
-}
-
-  @override
-void didChangeAppLifecycleState(AppLifecycleState state) {
-  if (state == AppLifecycleState.resumed) {
-    // Wenn App wieder sichtbar wird, erneut prüfen!
-    checkBluetoothAndLocation();
-  }
-}
-
-  void showAppIntroIfFirstStart() async {
-    final prefs = await SharedPreferences.getInstance();
-    final hasShownIntro = prefs.getBool('appFirstStartShown') ?? false;
-
-    if (!hasShownIntro) {
-      await prefs.setBool('appFirstStartShown', true);
-
-      if (!mounted) return;
-
-      showDialog(
-        context: context,
-        builder: (BuildContext context) {
-          return AlertDialog(
-            backgroundColor: Colors.black,
-            shape: RoundedRectangleBorder(
-              side: const BorderSide(color: Color(0xFF7A9CA3), width: 1.5),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            title: const Text(
-              'Schlafmaske Verbindungsanleitung',
-              style: TextStyle(color: Colors.white),
-            ),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: const [
-                Text(
-                  '1. Starte deine Schlafmaske und drücke den Startknopf.\n\n'
-                  '2. Aktualisiere oben rechts, um nach Geräten zu suchen.\n\n'
-                  '3. Tippe auf die angezeigte "Schlafmaske", um dich zu verbinden.\n\n'
-                  '4. Du hast anschließend 60 Sekunden* Zeit, um Weckzeit oder Timer einzustellen.\n\n'
-                  'Bei Unklarheiten kannst du später jederzeit auf das Fragezeichen in der Geräteübersicht tippen.',
-                  style: TextStyle(color: Colors.white),
-                ),
-                SizedBox(height: 13),
-                Text(
-                  '* Um Akku zu sparen, wird Bluetooth 60 Sekunden nach dem Start deaktiviert.',
-                  style: TextStyle(fontSize: 12, color: Colors.grey),
-                ),
-              ],
-            ),
-            actions: [
-              TextButton(
-                style: TextButton.styleFrom(
-                  foregroundColor: Colors.white,
-                ),
-                child: const Text('Verstanden'),
-                onPressed: () {
-                  Navigator.of(context).pop();
-                },
-              ),
-            ],
-          );
-        },
-      );
-    }
-  }
-
-  Future<void> loadKnownDevices() async {
-    final prefs = await SharedPreferences.getInstance();
-    storedDevices = prefs.getStringList('storedDevices') ?? [];
-    final nameMap = prefs.getString('deviceNameMap');
-    if (nameMap != null) {
-      storedDeviceNames = Map<String, String>.from(jsonDecode(nameMap));
-    }
-    setState(() {});
-  }
-
-  Future<void> saveKnownDevices() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setStringList('storedDevices', storedDevices);
-    await prefs.setString('deviceNameMap', jsonEncode(storedDeviceNames));
-  }
-
-  void scanForDevices() async {
-    await checkBluetoothAndLocation();
-
-    setState(() {
-      devices.clear();
+    scanSub = FlutterBluePlus.scanResults.listen(_onScanResults);
+    ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
     });
-
-    await FlutterBluePlus.startScan(timeout: const Duration(seconds: 5));
-
-    FlutterBluePlus.scanResults.listen((results) {
-      if (!mounted) return;
-      setState(() {
-        devices.clear();
-        for (var result in results) {
-          final id = result.device.remoteId.str;
-          final name = result.device.platformName;
-
-          if (name == "Schlafmaske" && !devices.contains(result.device)) {
-            devices.add(result.device);
-          }
-
-          if (name.isNotEmpty && !storedDeviceNames.containsKey(id)) {
-            storedDeviceNames[id] = name;
-          }
-        }
-      });
-    });
-
-    await Future.delayed(const Duration(seconds: 5));
-    await FlutterBluePlus.stopScan();
+    _init();
   }
 
-  void connectToDevice(BluetoothDevice device) async {
-  if (!mounted) return;
-
-  setState(() {
-    loadingDevices.add(device);
-  });
-
-  try {
-    await device.connect().timeout(const Duration(seconds: 2));
-
-    final id = device.remoteId.str;
-    if (!storedDevices.contains(id)) {
-      storedDevices.add(id);
-    }
-    storedDeviceNames[id] = device.platformName;
-    await saveKnownDevices();
-
-    // ❗️ Hier: Services lesen
-    List<BluetoothService> services = await device.discoverServices();
-
-    BluetoothCharacteristic? alarmCharacteristic;
-    BluetoothCharacteristic? timerCharacteristic;
-    BluetoothCharacteristic? batteryCharacteristic;
-
-    for (var service in services) {
-      for (var characteristic in service.characteristics) {
-        final uuid = characteristic.uuid.toString();
-        if (uuid == "abcdef03-1234-5678-1234-56789abcdef0") {
-          alarmCharacteristic = characteristic;
-        } else if (uuid == "abcdef04-1234-5678-1234-56789abcdef0") {
-          timerCharacteristic = characteristic;
-        } else if (uuid == "abcdef06-1234-5678-1234-56789abcdef0") {
-          batteryCharacteristic = characteristic;
-        }
-      }
-    }
-
-    if (alarmCharacteristic == null || timerCharacteristic == null) {
-      throw Exception("Charakteristiken nicht gefunden");
-    }
-
-    if (!mounted) return;
-
-    setState(() {
-      loadingDevices.remove(device);
-    });
-
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => DeviceControlPage(
-          device: device,
-          alarmCharacteristic: alarmCharacteristic,
-          timerCharacteristic: timerCharacteristic,
-          batteryCharacteristic: batteryCharacteristic,
-        ),
-      ),
-    );
-  } catch (e) {
-    debugPrint("❌ Verbindung fehlgeschlagen: $e");
-
-    if (!mounted) return;
-
-    setState(() {
-      loadingDevices.remove(device);
-    });
-
-    showErrorSnackbar(
-      "❌ Verbindung fehlgeschlagen! Drücke den Startknopf der Schlafmaske, aktualisiere die Geräteliste und versuche es dann erneut.",
-    );
+  Future<void> _init() async {
+    await _loadKnownDevices();
+    _showIntroIfFirstStart();
+    await _checkRequirements();
+    _startScanLoop();
   }
-}
-
-  void removeStoredDevice(String deviceId) async {
-    storedDevices.remove(deviceId);
-    storedDeviceNames.remove(deviceId);
-    await saveKnownDevices();
-    setState(() {});
-  }
-
-  Future<void> checkBluetoothAndLocation() async {
-    const blaugrau = Color(0xFF7A9CA3);
-    final isAndroid = Platform.isAndroid;
-    final isIOS = Platform.isIOS;
-
-    bool isBluetoothOn = (await FlutterBluePlus.adapterState.first) == BluetoothAdapterState.on;
-    bool isLocationServiceOn = await Geolocator.isLocationServiceEnabled();
-    LocationPermission permission = await Geolocator.checkPermission();
-    bool isLocationPermissionGranted =
-        permission == LocationPermission.always || permission == LocationPermission.whileInUse;
-
-    bool allRequirementsMet = isBluetoothOn &&
-        (isIOS || isLocationServiceOn) &&
-        (isIOS || isLocationPermissionGranted);
-
-    if (!mounted) return;
-
-    if (isRequirementDialogOpen && Navigator.canPop(context)) {
-      Navigator.of(context).pop();
-    }
-
-    if (allRequirementsMet) {
-      return;
-    }
-
-    if (isRequirementDialogOpen) return;
-    isRequirementDialogOpen = true;
-
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (BuildContext context) {
-        return AlertDialog(
-          backgroundColor: Colors.black,
-          shape: RoundedRectangleBorder(
-            side: const BorderSide(color: blaugrau, width: 1.5),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          title: const Text('Verbindungs-Voraussetzungen', style: TextStyle(color: Colors.white)),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Icon(isBluetoothOn ? Icons.check_circle : Icons.cancel, color: isBluetoothOn ? Colors.green : Colors.red),
-                  const SizedBox(width: 8),
-                  const Text('Bluetooth', style: TextStyle(color: Colors.white)),
-                ],
-              ),
-              if (!isBluetoothOn)
-                const Padding(
-                  padding: EdgeInsets.only(left: 32, top: 4),
-                  child: Text('→ Aktiviere Bluetooth', style: TextStyle(color: Colors.white70, fontSize: 12)),
-                ),
-              if (isAndroid) const SizedBox(height: 8),
-              if (isAndroid)
-                Row(
-                  children: [
-                    Icon(isLocationServiceOn ? Icons.check_circle : Icons.cancel, color: isLocationServiceOn ? Colors.green : Colors.red),
-                    const SizedBox(width: 8),
-                    const Text('Standort', style: TextStyle(color: Colors.white)),
-                  ],
-                ),
-              if (!isLocationServiceOn && isAndroid)
-                const Padding(
-                  padding: EdgeInsets.only(left: 32, top: 4),
-                  child: Text('→ Aktiviere den Standort', style: TextStyle(color: Colors.white70, fontSize: 12)),
-                ),
-              if (isAndroid) const SizedBox(height: 8),
-              if (isAndroid)
-                Row(
-                  children: [
-                    Icon(isLocationPermissionGranted ? Icons.check_circle : Icons.cancel, color: isLocationPermissionGranted ? Colors.green : Colors.red),
-                    const SizedBox(width: 8),
-                    const Text('Standortberechtigung', style: TextStyle(color: Colors.white)),
-                  ],
-                ),
-              if (!isLocationPermissionGranted && isAndroid)
-                const Padding(
-                  padding: EdgeInsets.only(left: 32, top: 4),
-                  child: Text('→ Berechtige Somnus in den Einstellungen für Standortzugriff.', style: TextStyle(color: Colors.white70, fontSize: 12)),
-                ),
-            ],
-          ),
-          actions: [
-            if (isAndroid)
-              TextButton(
-                onPressed: () async {
-                  Navigator.of(context).pop();
-                  if (!isBluetoothOn) {
-                    FlutterBluePlus.turnOn();
-                  }
-                  if (!isLocationServiceOn) {
-                    await Geolocator.openLocationSettings();
-                  }
-                  if (!isLocationPermissionGranted) {
-                    await Geolocator.requestPermission();
-                  }
-                },
-                child: const Text('Problem beheben', style: TextStyle(color: Colors.white)),
-              ),
-            if (isIOS)
-              TextButton(
-                onPressed: () {
-                  Navigator.of(context).pop();
-                },
-                child: const Text('OK', style: TextStyle(color: Colors.white)),
-              ),
-          ],
-        );
-      },
-    ).then((_) {
-      isRequirementDialogOpen = false;
-    });
-  }
-
-
-  void showErrorSnackbar(String message) {
-    if (!mounted) return;
-
-    final currentTime = DateTime.now();
-    if (isShowingConnectionError &&
-        currentTime.difference(lastConnectionErrorTime).inSeconds < 5) {
-      return;
-    }
-
-    isShowingConnectionError = true;
-    lastConnectionErrorTime = currentTime;
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        duration: const Duration(seconds: 5),
-      ),
-    );
-
-    Future.delayed(const Duration(seconds: 5), () {
-      if (mounted) {
-        isShowingConnectionError = false;
-      }
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    const blaugrau = Color(0xFF7A9CA3);
-
-    List<String> allDeviceIds = {
-      ...devices.map((d) => d.remoteId.str),
-      ...storedDevices
-    }.toList();
-
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Somnus-Startseite'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.help_outline),
-            onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(builder: (context) => const InfoPage()),
-              );
-            },
-          ),
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            onPressed: scanForDevices,
-          ),
-        ],
-      ),
-      body: ListView.builder(
-        itemCount: allDeviceIds.length,
-        itemBuilder: (context, index) {
-          final id = allDeviceIds[index];
-          final device = devices.firstWhere(
-            (d) => d.remoteId.str == id,
-            orElse: () => BluetoothDevice(remoteId: DeviceIdentifier(id)),
-          );
-          final isAvailable = devices.any((d) => d.remoteId.str == id);
-          final name = isAvailable
-              ? device.platformName
-              : (storedDeviceNames[id] ?? "Unbekanntes Gerät");
-
-          return ListTile(
-            title: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Expanded(
-                  child: Text(
-                    "$name (${isAvailable ? 'verfügbar' : 'nicht verfügbar'})",
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: blaugrau),
-                  ),
-                ),
-                if (loadingDevices.contains(device))
-                  const SizedBox(
-                    width: 24,
-                    height: 24,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  ),
-                if (storedDevices.contains(id)) ...[
-                  if (isAvailable)
-                    IconButton(
-                      icon: const Icon(Icons.info_outline, color: blaugrau),
-                      onPressed: () async {
-                        final prefs = await SharedPreferences.getInstance();
-                        final wakeTime = prefs.getString('lastWakeTime_$id');
-                        final timerMinutes = prefs.getInt('lastTimerMinutes_$id');
-                        if (!context.mounted) return;
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (context) => DeviceOverviewPage(
-                              deviceId: id,
-                              lastWakeTime: wakeTime,
-                              lastTimerMinutes: timerMinutes,
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                  IconButton(
-                    icon: const Icon(Icons.delete, color: blaugrau),
-                    onPressed: () => removeStoredDevice(id),
-                  ),
-                ],
-              ],
-            ),
-            subtitle: Text(
-              "Gerätenummer: $id",
-              style: const TextStyle(color: blaugrau),
-            ),
-            onTap: () async {
-              if (isAvailable && !loadingDevices.contains(device)) {
-                connectToDevice(device);
-              } else if (storedDevices.contains(id)) {
-                final prefs = await SharedPreferences.getInstance();
-                final wakeTime = prefs.getString('lastWakeTime_$id');
-                final timerMinutes = prefs.getInt('lastTimerMinutes_$id');
-                if (!context.mounted) return;
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (context) => DeviceOverviewPage(
-                      deviceId: id,
-                      lastWakeTime: wakeTime,
-                      lastTimerMinutes: timerMinutes,
-                    ),
-                  ),
-                );
-              }
-            },
-          );
-        },
-      ),
-    );
-  }
-}
-
-// ============================
-// InfoPage - NEUE Hilfeseite
-// ============================
-
-// InfoPage - Hilfe- und Hinweiseseite mit perfektem Pfeil
-
-class InfoPage extends StatefulWidget {
-  const InfoPage({super.key});
-
-  @override
-  State<InfoPage> createState() => _InfoPageState();
-}
-
-class _InfoPageState extends State<InfoPage> with SingleTickerProviderStateMixin {
-  final blaugrau = const Color(0xFF7A9CA3);
-  int? _currentPanelIndex;
-
-  void _togglePanel(int index) {
-    setState(() {
-      _currentPanelIndex = _currentPanelIndex == index ? null : index;
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(
-        title: const Text(
-          'Hilfe und Hinweise',
-          style: TextStyle(color: Colors.white),
-        ),
-      ),
-      body: Padding(
-        padding: const EdgeInsets.all(14.0),
-        child: SingleChildScrollView(
-          child: Column(
-            children: List.generate(4, (index) {
-              final titles = [
-                'Wie verbinde ich die Schlafmaske?',
-                'Wie stelle ich einen Lichtwecker ein?',
-                'Wie weckt mich der Lichtwecker?',
-                'Hinweis zur „eingestellte Lichtwecker“-Seite:'
-              ];
-
-              final contents = [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '1. Starte deine Schlafmaske und drücke den Startknopf.\n'
-                      '2. Aktualisiere auf der Somnus-Startseite oben rechts, um nach Geräten zu suchen.\n'
-                      '3. Tippe auf die angezeigte "Schlafmaske", um dich zu verbinden.\n'
-                      '4. Du hast anschließend 60 Sekunden* Zeit, um Weckzeit oder Timer einzustellen.\n',
-                      style: TextStyle(color: blaugrau, fontSize: 16, height: 1.2),
-                    ),
-                    Text(
-                      '* Um Akku zu sparen, wird Bluetooth 60 Sekunden nach dem Start deaktiviert.',
-                      style: TextStyle(color: blaugrau, fontSize: 12, height: 1.3),
-                    ),
-                  ],
-                ),
-                Text(
-                  '1. Tippe auf „Weckzeit wählen“ oder „Timer wählen“, um deinen Lichtwecker einzustellen.\n'
-                  '2. Tippe anschließend auf „Weckzeit senden“ oder „Timer senden“.',
-                  style: TextStyle(color: blaugrau, fontSize: 16, height: 1.2),
-                ),
-                Text(
-                  'Nach Ablauf des Timers oder beim Erreichen der Weckzeit werden die LEDs für 10 Minuten langsam heller und bleiben danach für weitere 10 Minuten auf maximaler Helligkeit.\n\n'
-                  'Es wird empfohlen, zusätzlich einen akustischen Wecker zu stellen, der kurz vor dem Ausgehen der LEDs klingelt.',
-                  style: TextStyle(color: blaugrau, fontSize: 16, height: 1.2),
-                ),
-                Text(
-                  'Mit der „eingestellte Lichtwecker“-Seite kannst du, ohne die Schlafmaske zu starten, deine eingestellten Lichtwecker überprüfen. Du erreichst sie in der Geräteübersicht mit Klick auf "Schlafmaske (nicht verfügbar)" oder auf das "i".',
-                  style: TextStyle(color: blaugrau, fontSize: 16, height: 1.2),
-                ),
-              ];
-
-              final isOpen = _currentPanelIndex == index;
-
-              return Container(
-                decoration: BoxDecoration(
-                  border: Border(
-                    bottom: BorderSide(color: blaugrau),
-                  ),
-                ),
-                child: Column(
-                  children: [
-                    ListTile(
-                      title: Text(
-                        titles[index],
-                        style: const TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.white,
-                        ),
-                      ),
-                      trailing: AnimatedRotation(
-                        turns: isOpen ? 0.5 : 0,
-                        duration: const Duration(milliseconds: 200),
-                        child: Icon(Icons.expand_more, color: blaugrau),
-                      ),
-                      onTap: () => _togglePanel(index),
-                    ),
-                    if (isOpen)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8),
-                        child: contents[index],
-                      ),
-                  ],
-                ),
-              );
-            }),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-
-
-// Teil 2: DeviceControlPage komplett + DeviceOverviewPage
-
-
-// DeviceControlPage - Kompletter Code
-
-class DeviceControlPage extends StatefulWidget {
-  final BluetoothDevice device;
-  final BluetoothCharacteristic? alarmCharacteristic;
-  final BluetoothCharacteristic? timerCharacteristic;
-  final BluetoothCharacteristic? batteryCharacteristic;
-
-  const DeviceControlPage({
-    super.key,
-    required this.device,
-    this.alarmCharacteristic,
-    this.timerCharacteristic,
-    this.batteryCharacteristic,
-  });
-
-  @override
-  State<DeviceControlPage> createState() => _DeviceControlPageState();
-}
-
-class _DeviceControlPageState extends State<DeviceControlPage> {
-  final TextEditingController timerHoursController = TextEditingController();
-  final TextEditingController timerMinutesController = TextEditingController();
-
-  TimeOfDay? selectedWakeTime;
-  int? selectedTimerMinutes;
-  TimeOfDay? sentWakeTime;
-  int? sentTimerMinutes;
-  DateTime? timerStartTime;
-  int? batteryLevel;
-  double buttonWidth = double.infinity;
-
-  Timer? countdownTimer;
-  Timer? timerCountdown;
-
-  bool wakeTimeExpired = false;
-  bool timerExpired = false;
-
-  @override
-void initState() {
-  super.initState();
-  readBatteryLevel();
-  listenToBatteryNotifications();
-  loadSavedData();
-  startCountdownTimer();
-
-  // === Hier kommt dein Popup-Hinweis ===
-  WidgetsBinding.instance.addPostFrameCallback((_) {
-    showFirstConnectionHint();
-  });
-}
-
 
   @override
   void dispose() {
-    countdownTimer?.cancel();
-    timerCountdown?.cancel();
-    try {
-      widget.device.disconnect();
-    } catch (e) {
-      debugPrint('⚠️ Fehler beim Trennen der Verbindung (dispose): $e');
-    }
+    WidgetsBinding.instance.removeObserver(this);
+    scanSub?.cancel();
+    connSub?.cancel();
+    batterySub?.cancel();
+    ticker?.cancel();
+    rescanTimer?.cancel();
+    pageController.dispose();
+    FlutterBluePlus.stopScan();
+    connected?.disconnect();
     super.dispose();
   }
 
-  
-  void showFirstConnectionHint() async {
-  final prefs = await SharedPreferences.getInstance();
-  final hasShownHint = prefs.getBool('hintShown_${widget.device.remoteId.str}') ?? false;
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      appVisible = true;
+      _checkRequirements().then((_) => _startScanLoop());
+    } else if (state == AppLifecycleState.paused) {
+      appVisible = false;
+      rescanTimer?.cancel();
+      FlutterBluePlus.stopScan();
+    }
+  }
 
-  if (!hasShownHint) {
-    await prefs.setBool('hintShown_${widget.device.remoteId.str}', true);
+  // ---------------- Bekannte Masken ----------------
 
-    if (!mounted) return;
+  Future<void> _loadKnownDevices() async {
+    final p = await SharedPreferences.getInstance();
+    knownIds = p.getStringList('storedDevices') ?? [];
+    final nameMap = p.getString('deviceNameMap');
+    if (nameMap != null) {
+      knownNames = Map<String, String>.from(jsonDecode(nameMap));
+    }
+    for (final id in knownIds) {
+      alarms[id] = await AlarmInfo.load(id);
+    }
+    if (mounted) setState(() {});
+  }
 
-    showDialog(
-  context: context,
-  builder: (BuildContext context) {
-    return AlertDialog(
-      backgroundColor: Colors.black,
-      shape: RoundedRectangleBorder(
-        side: const BorderSide(color: Color(0xFF7A9CA3), width: 1.5),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      title: const Text(
-  'Wie stelle ich einen Lichtwecker ein?',
-  style: TextStyle(color: Colors.white),
-),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: const [
-          Text(
-            'Tippe auf „Weckzeit wählen“/„Timer wählen“, um deinen Lichtwecker einzustellen und anschließend auf „Weckzeit bestätigen“/„Timer bestätigen“.\n\n'
-            'Bei Unklarheiten kannst du später jederzeit auf das Fragezeichen in der Geräteübersicht tippen.',
-            style: TextStyle(color: Colors.white),
-          ),
+  Future<void> _saveKnownDevices() async {
+    final p = await SharedPreferences.getInstance();
+    await p.setStringList('storedDevices', knownIds);
+    await p.setString('deviceNameMap', jsonEncode(knownNames));
+  }
+
+  /// Alle Masken für die Karte: bekannte zuerst, dann neu gefundene.
+  List<String> get maskIds {
+    final ids = <String>[...knownIds];
+    for (final id in found.keys) {
+      if (!ids.contains(id)) ids.add(id);
+    }
+    return ids;
+  }
+
+  String? get selectedId {
+    if (connected != null) return connected!.remoteId.str;
+    final ids = maskIds;
+    if (ids.isEmpty) return null;
+    return ids[pageIndex.clamp(0, ids.length - 1).toInt()];
+  }
+
+  String maskLabel(String id) {
+    if (maskIds.length <= 1) return kDeviceName;
+    final short = id.replaceAll(RegExp('[^A-Za-z0-9]'), '');
+    final tail = short.length >= 4 ? short.substring(short.length - 4) : short;
+    return '$kDeviceName · ${tail.toUpperCase()}';
+  }
+
+  Future<void> _forgetMask(String id) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Maske entfernen?'),
+        content: const Text('Die Maske wird aus der App entfernt. Du kannst sie jederzeit wieder verbinden.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Abbrechen')),
+          TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Entfernen')),
         ],
       ),
-      actions: [
-        TextButton(
-  style: TextButton.styleFrom(
-    foregroundColor: Colors.white,
-  ),
-  child: const Text('Verstanden'),
-  onPressed: () {
-    Navigator.of(context).pop();
-          },
+    );
+    if (ok != true) return;
+    if (connected?.remoteId.str == id) await _disconnect(byUser: true);
+    knownIds.remove(id);
+    knownNames.remove(id);
+    alarms.remove(id);
+    await AlarmInfo.clear(id);
+    await _saveKnownDevices();
+    if (!mounted) return;
+    setState(() => pageIndex = 0);
+    if (pageController.hasClients) pageController.jumpToPage(0);
+  }
+
+  // ---------------- Suchen und automatisch verbinden ----------------
+
+  void _startScanLoop() {
+    rescanTimer?.cancel();
+    if (!appVisible || connected != null || connectingId != null || !requirementsOk) return;
+    _scanOnce();
+  }
+
+  Future<void> _scanOnce() async {
+    try {
+      if (!FlutterBluePlus.isScanningNow) {
+        // Bewusst ohne Namensfilter beim Scannen (der Name steht beim ESP32 nicht
+        // immer im ersten Werbepaket) – gefiltert wird in _onScanResults.
+        await FlutterBluePlus.startScan(timeout: const Duration(seconds: 4));
+      }
+    } catch (e) {
+      debugPrint('Scan fehlgeschlagen: $e');
+    }
+    // Nach dem Scan erneut suchen, solange keine Maske verbunden ist.
+    rescanTimer?.cancel();
+    rescanTimer = Timer(const Duration(seconds: 5), () {
+      if (connected == null && connectingId == null) _startScanLoop();
+    });
+  }
+
+  void _onScanResults(List<ScanResult> results) {
+    if (!mounted) return;
+    var changed = false;
+    for (final r in results) {
+      final name = r.device.platformName.isNotEmpty ? r.device.platformName : r.advertisementData.advName;
+      if (name != kDeviceName) continue;
+      final id = r.device.remoteId.str;
+      if (!found.containsKey(id)) {
+        found[id] = r.device;
+        changed = true;
+      }
+    }
+    if (changed) setState(() {});
+    _maybeAutoConnect();
+  }
+
+  void _maybeAutoConnect() {
+    if (connected != null || connectingId != null) return;
+    final id = selectedId;
+    if (id != null && found.containsKey(id)) {
+      _connect(found[id]!);
+      return;
+    }
+    // Ausgewählte Maske nicht in Reichweite: irgendeine bekannte Maske, sonst die erste gefundene.
+    for (final kid in knownIds) {
+      if (found.containsKey(kid)) {
+        _connect(found[kid]!);
+        return;
+      }
+    }
+    if (knownIds.isEmpty && found.isNotEmpty) {
+      _connect(found.values.first);
+    }
+  }
+
+  Future<void> _connect(BluetoothDevice device) async {
+    final id = device.remoteId.str;
+    setState(() => connectingId = id);
+    rescanTimer?.cancel();
+    try {
+      await FlutterBluePlus.stopScan();
+      await device.connect(timeout: const Duration(seconds: 6));
+      final services = await device.discoverServices();
+
+      BluetoothCharacteristic? a, t, b;
+      for (final s in services) {
+        for (final c in s.characteristics) {
+          final u = c.uuid.toString().toLowerCase();
+          if (u == kUuidAlarm) a = c;
+          if (u == kUuidTimer) t = c;
+          if (u == kUuidBattery) b = c;
+        }
+      }
+      if (a == null || t == null) throw Exception('Charakteristiken nicht gefunden');
+
+      if (!knownIds.contains(id)) knownIds.add(id);
+      knownNames[id] = kDeviceName;
+      await _saveKnownDevices();
+      alarms[id] = await AlarmInfo.load(id);
+
+      connSub?.cancel();
+      connSub = device.connectionState.listen((s) {
+        if (s == BluetoothConnectionState.disconnected) _onDisconnected();
+      });
+
+      if (!mounted) return;
+      setState(() {
+        connected = device;
+        alarmChar = a;
+        timerChar = t;
+        batteryChar = b;
+        battery = null;
+        connectedAt = DateTime.now();
+        connectingId = null;
+        userDisconnect = false;
+        final ids = maskIds;
+        pageIndex = ids.indexOf(id).clamp(0, ids.length - 1).toInt();
+        final info = alarms[id];
+        if (info != null && info.hasTimer && !info.hasWake) mode = 1;
+        if (info != null && info.hasWake) mode = 0;
+      });
+      if (pageController.hasClients) pageController.jumpToPage(pageIndex);
+      _readBattery();
+    } catch (e) {
+      debugPrint('Verbindung fehlgeschlagen: $e');
+      try {
+        await device.disconnect();
+      } catch (_) {}
+      found.remove(id);
+      if (!mounted) return;
+      setState(() => connectingId = null);
+      _startScanLoop();
+    }
+  }
+
+  Future<void> _readBattery() async {
+    final c = batteryChar;
+    if (c == null) return;
+    try {
+      batterySub?.cancel();
+      batterySub = c.onValueReceived.listen(_onBatteryValue);
+      await c.setNotifyValue(true);
+      final v = await c.read();
+      _onBatteryValue(v);
+    } catch (e) {
+      debugPrint('Akku lesen fehlgeschlagen: $e');
+    }
+  }
+
+  void _onBatteryValue(List<int> value) {
+    if (value.isEmpty) return;
+    final p = int.tryParse(utf8.decode(value).trim());
+    if (p != null && mounted) setState(() => battery = p);
+  }
+
+  void _onDisconnected() {
+    if (connected == null) return;
+    final byUser = userDisconnect;
+    connSub?.cancel();
+    batterySub?.cancel();
+    found.clear();
+    if (!mounted) return;
+    setState(() {
+      connected = null;
+      alarmChar = null;
+      timerChar = null;
+      batteryChar = null;
+      connectedAt = null;
+    });
+    if (!byUser) {
+      _snack('Verbindung beendet. Zum Ändern den Startknopf der Maske erneut drücken.');
+    }
+    _startScanLoop();
+  }
+
+  Future<void> _disconnect({bool byUser = false}) async {
+    userDisconnect = byUser;
+    try {
+      await connected?.disconnect();
+    } catch (_) {}
+  }
+
+  // ---------------- Senden ----------------
+
+  Future<void> _sendWake(int hour, int minute) async {
+    final id = selectedId;
+    final c = alarmChar;
+    if (id == null || c == null || connected == null) {
+      _snack('Nicht gespeichert – die Maske ist nicht mehr verbunden.');
+      return;
+    }
+    try {
+      final now = DateTime.now();
+      final payload = '${_two(now.hour)}:${_two(now.minute)}:${_two(now.second)}|${_two(hour)}:${_two(minute)}';
+      await c.write(utf8.encode(payload));
+      final info = await AlarmInfo.saveWake(id, hour, minute, nextOccurrence(hour, minute, now));
+      if (!mounted) return;
+      setState(() => alarms[id] = info);
+      _snack('✓ Weckzeit ${info.wakeTime} gespeichert');
+      _showUsageHintOnce();
+    } catch (e) {
+      debugPrint('Weckzeit senden fehlgeschlagen: $e');
+      _snack('Nicht gespeichert – bitte Maske neu starten und erneut versuchen.');
+    }
+  }
+
+  Future<void> _sendTimer(int minutes) async {
+    final id = selectedId;
+    final c = timerChar;
+    if (id == null || c == null || connected == null) {
+      _snack('Nicht gespeichert – die Maske ist nicht mehr verbunden.');
+      return;
+    }
+    try {
+      await c.write(utf8.encode(minutes.toString()));
+      final info = await AlarmInfo.saveTimer(id, minutes, DateTime.now());
+      if (!mounted) return;
+      setState(() => alarms[id] = info);
+      _snack('✓ Timer ${formatHm(minutes)} gestartet');
+      _showUsageHintOnce();
+    } catch (e) {
+      debugPrint('Timer senden fehlgeschlagen: $e');
+      _snack('Nicht gespeichert – bitte Maske neu starten und erneut versuchen.');
+    }
+  }
+
+  Future<void> _clear() async {
+    final id = selectedId;
+    if (id == null || connected == null) {
+      _snack('Nicht gelöscht – die Maske ist nicht mehr verbunden.');
+      return;
+    }
+    try {
+      await alarmChar?.write(utf8.encode('CLEAR'));
+      await timerChar?.write(utf8.encode('CLEAR'));
+      await AlarmInfo.clear(id);
+      if (!mounted) return;
+      setState(() => alarms[id] = const AlarmInfo());
+      _snack('Lichtwecker gelöscht');
+    } catch (e) {
+      debugPrint('Löschen fehlgeschlagen: $e');
+      _snack('Nicht gelöscht – bitte Maske neu starten und erneut versuchen.');
+    }
+  }
+
+  void _snack(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text), duration: const Duration(seconds: 4)));
+  }
+
+  // ---------------- Auswahl (Scroll-Rad) ----------------
+
+  Future<void> _openPicker() async {
+    final info = alarms[selectedId ?? ''] ?? const AlarmInfo();
+    if (mode == 0) {
+      int h = 7, m = 0;
+      if (info.wakeTime != null) {
+        final parts = info.wakeTime!.split(':');
+        h = int.tryParse(parts[0]) ?? 7;
+        m = int.tryParse(parts[1]) ?? 0;
+      }
+      final r = await showModalBottomSheet<List<int>>(
+        context: context,
+        backgroundColor: Colors.transparent,
+        isScrollControlled: true,
+        builder: (_) => TimeWheelSheet(isTimer: false, initialHour: h, initialMinute: m),
+      );
+      if (r != null) await _sendWake(r[0], r[1]);
+    } else {
+      final total = info.timerMinutes ?? 480;
+      final r = await showModalBottomSheet<List<int>>(
+        context: context,
+        backgroundColor: Colors.transparent,
+        isScrollControlled: true,
+        builder: (_) => TimeWheelSheet(isTimer: true, initialHour: total ~/ 60, initialMinute: total % 60),
+      );
+      if (r != null) await _sendTimer(r[0] * 60 + r[1]);
+    }
+  }
+
+  // ---------------- Hinweise ----------------
+
+  Future<void> _showIntroIfFirstStart() async {
+    final p = await SharedPreferences.getInstance();
+    if (p.getBool('appFirstStartShown') ?? false) return;
+    await p.setBool('appFirstStartShown', true);
+    if (!mounted) return;
+    showDialog(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Willkommen bei Somnus'),
+        content: const Text(
+          '1. Drück den Startknopf deiner Schlafmaske.\n\n'
+          '2. Die App findet die Maske und verbindet sich automatisch.\n\n'
+          '3. Danach hast du etwa 60 Sekunden Zeit, um Weckzeit oder Timer einzustellen – '
+          'dann schaltet die Maske Bluetooth ab, um Akku zu sparen.',
+        ),
+        actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('Verstanden'))],
+      ),
+    );
+  }
+
+  Future<void> _showUsageHintOnce() async {
+    final p = await SharedPreferences.getInstance();
+    if (p.getBool('usageHintShownGlobal') ?? false) return;
+    await p.setBool('usageHintShownGlobal', true);
+    if (!mounted) return;
+    showDialog(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('So weckt dich die Maske'),
+        content: const Text(
+          'Zur Weckzeit werden die LEDs 10 Minuten lang langsam heller und bleiben danach '
+          '10 Minuten auf voller Helligkeit.\n\n'
+          'Stell zusätzlich einen akustischen Wecker, der kurz vor dem Ausgehen der LEDs klingelt.',
+        ),
+        actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('Verstanden'))],
+      ),
+    );
+  }
+
+  // ---------------- Bluetooth / Standort prüfen ----------------
+
+  Future<void> _checkRequirements() async {
+    BluetoothAdapterState adapter;
+    try {
+      // Auf iOS ist der erste Wert oft "unknown" – auf den echten Zustand warten.
+      adapter = await FlutterBluePlus.adapterState
+          .where((s) => s != BluetoothAdapterState.unknown)
+          .first
+          .timeout(const Duration(seconds: 3));
+    } catch (_) {
+      adapter = FlutterBluePlus.adapterStateNow;
+    }
+    final btOn = adapter == BluetoothAdapterState.on;
+
+    var locServiceOn = true;
+    var locPermission = true;
+    if (Platform.isAndroid) {
+      locServiceOn = await Geolocator.isLocationServiceEnabled();
+      final perm = await Geolocator.checkPermission();
+      locPermission = perm == LocationPermission.always || perm == LocationPermission.whileInUse;
+    }
+
+    requirementsOk = btOn && locServiceOn && locPermission;
+    if (!mounted) return;
+    setState(() {});
+
+    if (requirementDialogOpen) {
+      if (requirementsOk && Navigator.canPop(context)) Navigator.of(context).pop();
+      return;
+    }
+    if (requirementsOk) return;
+
+    requirementDialogOpen = true;
+    await showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (c) => AlertDialog(
+        title: const Text('Fast startklar'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _RequirementRow(ok: btOn, label: 'Bluetooth', hint: 'Bluetooth einschalten'),
+            if (Platform.isAndroid) ...[
+              const SizedBox(height: 10),
+              _RequirementRow(ok: locServiceOn, label: 'Standort', hint: 'Standort einschalten'),
+              const SizedBox(height: 10),
+              _RequirementRow(
+                ok: locPermission,
+                label: 'Standortberechtigung',
+                hint: 'Somnus den Standortzugriff erlauben (nur für die Bluetooth-Suche)',
+              ),
+            ],
+          ],
+        ),
+        actions: [
+          if (Platform.isAndroid)
+            TextButton(
+              onPressed: () async {
+                Navigator.pop(c);
+                if (!btOn) {
+                  try {
+                    await FlutterBluePlus.turnOn();
+                  } catch (_) {}
+                }
+                if (!locServiceOn) await Geolocator.openLocationSettings();
+                if (!locPermission) await Geolocator.requestPermission();
+              },
+              child: const Text('Beheben'),
+            )
+          else
+            TextButton(onPressed: () => Navigator.pop(c), child: const Text('OK')),
+        ],
+      ),
+    );
+    requirementDialogOpen = false;
+  }
+
+  // ---------------- Oberfläche ----------------
+
+  @override
+  Widget build(BuildContext context) {
+    final id = selectedId;
+    final info = alarms[id ?? ''] ?? const AlarmInfo();
+    final isConnected = connected != null;
+
+    return Scaffold(
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text('Somnus',
+                        style: TextStyle(fontSize: 26, fontWeight: FontWeight.w600, letterSpacing: -0.5)),
+                  ),
+                  _CircleIconButton(
+                    icon: Icons.help_outline,
+                    label: 'Hilfe',
+                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const InfoPage())),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 20),
+              _buildMaskCards(),
+              const SizedBox(height: 4),
+              Expanded(child: _buildHero(info)),
+              _ModeSwitch(
+                mode: mode,
+                onChanged: (m) => setState(() => mode = m),
+              ),
+              const SizedBox(height: 16),
+              _buildActions(info, isConnected),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMaskCards() {
+    final ids = maskIds;
+    if (ids.isEmpty) {
+      return _MaskCard(
+        title: kDeviceName,
+        status: requirementsOk ? 'Suche …' : 'Bluetooth ist aus',
+        state: MaskState.searching,
+        hint: 'Drück den Startknopf der Maske – die App verbindet sich automatisch.',
+      );
+    }
+    return Column(
+      children: [
+        SizedBox(
+          height: connected != null ? 152 : 166,
+          child: PageView.builder(
+            controller: pageController,
+            itemCount: ids.length,
+            physics: connected != null ? const NeverScrollableScrollPhysics() : const PageScrollPhysics(),
+            onPageChanged: (i) {
+              setState(() => pageIndex = i);
+              _maybeAutoConnect();
+            },
+            itemBuilder: (_, i) {
+              final mid = ids[i];
+              final isThis = connected?.remoteId.str == mid;
+              final isConnecting = connectingId == mid;
+              final elapsed = connectedAt == null ? 0 : DateTime.now().difference(connectedAt!).inSeconds;
+              final left = (kBleWindowSeconds - elapsed).clamp(0, kBleWindowSeconds).toInt();
+              return GestureDetector(
+                onLongPress: knownIds.contains(mid) ? () => _forgetMask(mid) : null,
+                child: _MaskCard(
+                  title: maskLabel(mid),
+                  status: isThis
+                      ? 'Verbunden'
+                      : isConnecting
+                          ? 'Verbinde …'
+                          : (requirementsOk ? 'Nicht verbunden · suche …' : 'Bluetooth ist aus'),
+                  state: isThis
+                      ? MaskState.connected
+                      : isConnecting
+                          ? MaskState.connecting
+                          : MaskState.searching,
+                  battery: isThis ? battery : null,
+                  bleLeft: isThis ? left : null,
+                  hint: isThis ? null : 'Drück den Startknopf der Maske – die App verbindet sich automatisch.',
+                ),
+              );
+            },
+          ),
+        ),
+        if (ids.length > 1) ...[
+          const SizedBox(height: 10),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              for (var i = 0; i < ids.length; i++)
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 200),
+                  margin: const EdgeInsets.symmetric(horizontal: 3),
+                  width: i == pageIndex ? 18 : 6,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    color: i == pageIndex ? kBlaugrau : kBorder,
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildHero(AlarmInfo info) {
+    final now = DateTime.now();
+    String big;
+    String sub;
+    var dim = false;
+    var active = false;
+
+    if (info.hasWake) {
+      big = info.wakeTime!;
+      final at = info.wakeAt;
+      if (at != null && now.isBefore(at)) {
+        final left = at.difference(now);
+        sub = 'in ${formatHm((left.inSeconds / 60).ceil())}';
+        active = true;
+      } else {
+        sub = 'Weckzeit abgelaufen';
+        dim = true;
+      }
+    } else if (info.hasTimer) {
+      final end = info.timerEnd!;
+      if (now.isBefore(end)) {
+        big = formatCountdown(end.difference(now));
+        sub = 'Timer · ${formatHm(info.timerMinutes!)}';
+        active = true;
+      } else {
+        big = formatHm(info.timerMinutes!);
+        sub = 'Timer abgelaufen';
+        dim = true;
+      }
+    } else {
+      big = '--:--';
+      sub = 'Kein Lichtwecker gestellt';
+      dim = true;
+    }
+
+    final isCountdown = info.hasTimer && active;
+
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        const Text('LICHTWECKER',
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, letterSpacing: 2, color: kBlaugrau)),
+        const SizedBox(height: 4),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            big,
+            style: TextStyle(
+              fontSize: isCountdown ? 76 : 96,
+              fontWeight: FontWeight.w300,
+              letterSpacing: -3,
+              height: 1.05,
+              color: dim ? const Color(0xFF5E6E72) : Colors.white,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text(sub, style: TextStyle(fontSize: 16, color: dim ? kTextDim : kTextSoft)),
+        if (active) ...[
+          const SizedBox(height: 10),
+          const Text('10 min heller werden · 10 min volle Helligkeit',
+              style: TextStyle(fontSize: 13, color: kTextDim)),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildActions(AlarmInfo info, bool isConnected) {
+    String label;
+    if (!isConnected) {
+      label = connectingId != null ? 'Verbinde …' : 'Warte auf Schlafmaske …';
+    } else if (mode == 0) {
+      label = info.hasWake ? 'Weckzeit ändern' : 'Weckzeit stellen';
+    } else {
+      label = info.hasTimer ? 'Timer ändern' : 'Timer stellen';
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          height: 56,
+          child: isConnected
+              ? FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: kBlaugrau,
+                    foregroundColor: kOnAccent,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                    textStyle: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+                  ),
+                  onPressed: _openPicker,
+                  child: Text(label),
+                )
+              : OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: kTextDim,
+                    disabledForegroundColor: kTextDim,
+                    side: const BorderSide(color: kBorder),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                    textStyle: const TextStyle(fontSize: 17, fontWeight: FontWeight.w500),
+                  ),
+                  onPressed: null,
+                  child: Text(label),
+                ),
+        ),
+        SizedBox(
+          height: 44,
+          child: isConnected && !info.isEmpty
+              ? TextButton(
+                  style: TextButton.styleFrom(foregroundColor: kTextDim, textStyle: const TextStyle(fontSize: 15)),
+                  onPressed: _clear,
+                  child: const Text('Lichtwecker löschen'),
+                )
+              : Center(
+                  child: Text(
+                    isConnected ? '' : 'Ändern geht nur, wenn die Maske verbunden ist',
+                    style: const TextStyle(fontSize: 13, color: kTextDim),
+                  ),
+                ),
         ),
       ],
     );
-  },
-);
   }
 }
 
-void showFirstTimeUsageHint() async {
-  final prefs = await SharedPreferences.getInstance();
-  final hasShownUsageHint = prefs.getBool('usageHintShown_${widget.device.remoteId.str}') ?? false;
+// ============================================================
+// Bausteine
+// ============================================================
 
-  if (hasShownUsageHint) return;
+enum MaskState { connected, connecting, searching }
 
-  await prefs.setBool('usageHintShown_${widget.device.remoteId.str}', true);
+class _MaskCard extends StatelessWidget {
+  final String title;
+  final String status;
+  final MaskState state;
+  final int? battery;
+  final int? bleLeft;
+  final String? hint;
 
-  if (!mounted) return;
+  const _MaskCard({
+    required this.title,
+    required this.status,
+    required this.state,
+    this.battery,
+    this.bleLeft,
+    this.hint,
+  });
 
-  showDialog(
-    context: context,
-    builder: (BuildContext context) {
-      return AlertDialog(
-        backgroundColor: Colors.black,
-        shape: RoundedRectangleBorder(
-          side: const BorderSide(color: Color(0xFF7A9CA3), width: 1.5),
-          borderRadius: BorderRadius.circular(12),
-        ),
-        title: const Text('Wie weckt mich der Lichtwecker?', style: TextStyle(color: Colors.white)),
-        content: const Text(
-          'Nach Ablauf des Timers oder beim Erreichen der Weckzeit werden die LEDs für 10 Minuten langsam heller und bleiben danach für weitere 10 Minuten auf maximaler Helligkeit.\n\n'
-          'Es wird empfohlen, zusätzlich einen akustischen Wecker zu stellen, der kurz vor dem Ausgehen der LEDs klingelt.',
-          style: TextStyle(color: Colors.white),
-        ),
-        actions: [
-          TextButton(
-            style: TextButton.styleFrom(foregroundColor: Colors.white),
-            child: const Text('Verstanden'),
-            onPressed: () => Navigator.of(context).pop(),
-          ),
-        ],
-      );
-    },
-  );
-}
-
-
-
-  void readBatteryLevel() async {
-    if (widget.batteryCharacteristic != null) {
-      try {
-        await widget.batteryCharacteristic!.read();
-        final value = widget.batteryCharacteristic!.lastValue;
-        if (value.isNotEmpty) {
-          final percent = int.tryParse(utf8.decode(value));
-          if (percent != null && mounted) {
-            setState(() {
-              batteryLevel = percent;
-            });
-          }
-        }
-      } catch (e) {
-        debugPrint("⚠️ Akku lesen fehlgeschlagen: $e");
-      }
-    }
-  }
-
-  void listenToBatteryNotifications() async {
-    if (widget.batteryCharacteristic != null) {
-      try {
-        await widget.batteryCharacteristic!.setNotifyValue(true);
-        widget.batteryCharacteristic!.onValueReceived.listen((value) {
-          final percent = int.tryParse(utf8.decode(value));
-          if (percent != null && mounted) {
-            setState(() {
-              batteryLevel = percent;
-            });
-          }
-        });
-      } catch (e) {
-        debugPrint("⚠️ Akku-Benachrichtigungen fehlgeschlagen: $e");
-      }
-    }
-  }
-
-  void startCountdownTimer() {
-    countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) {
-        checkWakeTimeExpired();
-        setState(() {});
-      }
-    });
-  }
-
-  void startTimerCountdown() {
-    timerCountdown?.cancel();
-    timerCountdown = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) {
-        setState(() {});
-      }
-    });
-  }
-
-  void loadSavedData() async {
-    final prefs = await SharedPreferences.getInstance();
-    final wakeTime = prefs.getString('lastWakeTime_${widget.device.remoteId.str}');
-    final timerMinutes = prefs.getInt('lastTimerMinutes_${widget.device.remoteId.str}');
-    final timerStartTimestamp = prefs.getInt('timerStartTime_${widget.device.remoteId.str}');
-    final wakeTimeExpiredFlag = prefs.getBool('wakeTimeExpired_${widget.device.remoteId.str}') ?? false;
-
-    if (!mounted) return;
-
-    setState(() {
-      if (wakeTime != null) {
-        final parts = wakeTime.split(':');
-        if (parts.length == 2) {
-          final hour = int.tryParse(parts[0]);
-          final minute = int.tryParse(parts[1]);
-          if (hour != null && minute != null) {
-            sentWakeTime = TimeOfDay(hour: hour, minute: minute);
-          }
-        }
-      }
-
-      if (timerMinutes != null) {
-        sentTimerMinutes = timerMinutes;
-      }
-
-      if (timerStartTimestamp != null) {
-        timerStartTime = DateTime.fromMillisecondsSinceEpoch(timerStartTimestamp);
-      }
-
-      wakeTimeExpired = wakeTimeExpiredFlag;
-    });
-  }
-
-  void checkWakeTimeExpired() async {
-  final prefs = await SharedPreferences.getInstance();
-  final wakeTimestamp = prefs.getInt('wakeTimestamp_${widget.device.remoteId.str}');
-
-  if (wakeTimestamp != null) {
-    final wakeDateTime = DateTime.fromMillisecondsSinceEpoch(wakeTimestamp);
-    final now = DateTime.now();
-
-    // Exakte Prüfung inklusive Sekunden
-    if (now.isAfter(wakeDateTime) || now.isAtSameMomentAs(wakeDateTime)) {
-      if (!wakeTimeExpired) {
-        setState(() {
-          wakeTimeExpired = true;
-        });
-      }
-    }
-  }
-}
-
-
-
-
-
-  String formatDuration(Duration duration) {
-  final hours = duration.inHours;
-  final minutes = duration.inMinutes.remainder(60).toString().padLeft(2, '0');
-  final seconds = duration.inSeconds.remainder(60).toString().padLeft(2, '0');
-  return '$hours:$minutes:$seconds';
-}
-  String wakeTimeButtonText() {
-    if (selectedWakeTime != null) {
-      return "Weckzeit ausgewählt: ${selectedWakeTime!.hour.toString().padLeft(2, '0')}:${selectedWakeTime!.minute.toString().padLeft(2, '0')}";
-    }
-    return "Weckzeit wählen";
-  }
-
-  String timerButtonText() {
-    if (selectedTimerMinutes != null) {
-      final hours = selectedTimerMinutes! ~/ 60;
-      final minutes = selectedTimerMinutes! % 60;
-      return "Timer ausgewählt: ${hours}h ${minutes}min";
-    }
-    return "Timer wählen";
-  }
-
-  String get wakeTimeText {
-    if (wakeTimeExpired && sentWakeTime != null) {
-      final time = "${sentWakeTime!.hour.toString().padLeft(2, '0')}:${sentWakeTime!.minute.toString().padLeft(2, '0')}";
-      return "Weckzeit abgelaufen ($time)";
-    }
-    return sentWakeTime != null
-        ? "${sentWakeTime!.hour.toString().padLeft(2, '0')}:${sentWakeTime!.minute.toString().padLeft(2, '0')}"
-        : "Nicht aktiv";
-  }
-
-  String get timerText {
-    if (timerExpired && sentTimerMinutes != null) {
-      final originalHours = (sentTimerMinutes! ~/ 60);
-      final originalMinutes = (sentTimerMinutes! % 60);
-      return "Timer abgelaufen (${originalHours}h ${originalMinutes}min)";
-    } else if (sentTimerMinutes != null && timerStartTime != null) {
-      final elapsed = DateTime.now().difference(timerStartTime!);
-      final remaining = Duration(minutes: sentTimerMinutes!) - elapsed;
-      if (remaining.isNegative) {
-        timerExpired = true;
-        return "Timer abgelaufen (${sentTimerMinutes! ~/ 60}h ${sentTimerMinutes! % 60}min)";
-      } else {
-        return formatDuration(remaining);
-      }
-    }
-    return sentTimerMinutes != null
-        ? "${sentTimerMinutes! ~/ 60} Stunden ${sentTimerMinutes! % 60} Minuten"
-        : "Nicht aktiv";
-  }
-
-  void showErrorSnackbar(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        duration: const Duration(seconds: 5),
-      ),
-    );
-  }
-
-  Future<void> selectWakeTime(BuildContext context) async {
-    const blaugrau = Color(0xFF7A9CA3);
-    final TextEditingController hourController = TextEditingController(
-        text: selectedWakeTime?.hour.toString().padLeft(2, '0') ?? '');
-    final TextEditingController minuteController = TextEditingController(
-        text: selectedWakeTime?.minute.toString().padLeft(2, '0') ?? '');
-
-    final FocusNode hourFocusNode = FocusNode();
-    final FocusNode minuteFocusNode = FocusNode();
-
-    await showDialog(
-      context: context,
-      builder: (BuildContext context) {
-        Future.delayed(const Duration(milliseconds: 100), () {
-          hourFocusNode.requestFocus();
-        });
-
-        return AlertDialog(
-          backgroundColor: Colors.black,
-          shape: RoundedRectangleBorder(
-        side: const BorderSide(color: Color(0xFF7A9CA3), width: 1.5),
-        borderRadius: BorderRadius.circular(12),
-      ),
-          title: const Align(
-            alignment: Alignment.centerLeft,
-            child: Text(
-              "Weckzeit wählen",
-              style: TextStyle(color: blaugrau),
-            ),
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
+  @override
+  Widget build(BuildContext context) {
+    final connected = state == MaskState.connected;
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(color: kCard, borderRadius: BorderRadius.circular(22)),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
             children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: connected ? kCardInner : const Color(0xFF1A2224),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(Icons.bedtime_outlined, color: connected ? kBlaugrau : const Color(0xFF5E6E72)),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 3),
+                    Row(
+                      children: [
+                        if (connected) ...[
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(color: kBlaugrau, borderRadius: BorderRadius.circular(4)),
+                          ),
+                          const SizedBox(width: 6),
+                        ],
+                        Flexible(
+                          child: Text(status,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 14, color: connected ? kBlaugrau : kTextDim)),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              if (connected && battery != null) _BatteryBadge(percent: battery!),
+              if (!connected)
+                const SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: CircularProgressIndicator(strokeWidth: 2.2, color: kBlaugrau, backgroundColor: kTrack),
+                ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          if (connected && bleLeft != null) ...[
+            ClipRRect(
+              borderRadius: BorderRadius.circular(2),
+              child: LinearProgressIndicator(
+                value: bleLeft! / kBleWindowSeconds,
+                minHeight: 4,
+                color: kBlaugrau,
+                backgroundColor: kTrack,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              bleLeft! > 0 ? 'Bluetooth aktiv · noch ca. $bleLeft s zum Einstellen' : 'Bluetooth der Maske schaltet gleich ab',
+              style: const TextStyle(fontSize: 13, color: kTextDim),
+            ),
+          ] else if (hint != null)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              decoration: BoxDecoration(color: kHint, borderRadius: BorderRadius.circular(14)),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Column(
-                    children: [
-                      const Text("Stunde", style: TextStyle(color: blaugrau)),
-                      SizedBox(
-                        width: 50,
-                        child: TextField(
-                          focusNode: hourFocusNode,
-                          controller: hourController,
-                          keyboardType: TextInputType.number,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(color: blaugrau),
-                          decoration: const InputDecoration(
-                            isDense: true,
-                            contentPadding: EdgeInsets.symmetric(vertical: 8),
-                            border: UnderlineInputBorder(
-                              borderSide: BorderSide(color: blaugrau),
-                            ),
-                            focusedBorder: UnderlineInputBorder(
-                              borderSide: BorderSide(color: blaugrau),
-                            ),
-                          ),
-                          onChanged: (value) {
-                            if (value.isNotEmpty) {
-                              int number = int.tryParse(value) ?? 0;
-                              if (number > 23) {
-                                hourController.text = '23';
-                                hourController.selection = TextSelection.fromPosition(
-                                  const TextPosition(offset: 2),
-                                );
-                              }
-                            }
-                          },
-                          onSubmitted: (_) {
-                            minuteFocusNode.requestFocus();
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(width: 8),
-                  const Text(":", style: TextStyle(color: blaugrau, fontSize: 20)),
-                  const SizedBox(width: 8),
-                  Column(
-                    children: [
-                      const Text("Minute", style: TextStyle(color: blaugrau)),
-                      SizedBox(
-                        width: 50,
-                        child: TextField(
-                          focusNode: minuteFocusNode,
-                          controller: minuteController,
-                          keyboardType: TextInputType.number,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(color: blaugrau),
-                          decoration: const InputDecoration(
-                            isDense: true,
-                            contentPadding: EdgeInsets.symmetric(vertical: 8),
-                            border: UnderlineInputBorder(
-                              borderSide: BorderSide(color: blaugrau),
-                            ),
-                            focusedBorder: UnderlineInputBorder(
-                              borderSide: BorderSide(color: blaugrau),
-                            ),
-                          ),
-                          onChanged: (value) {
-                            if (value.isNotEmpty) {
-                              int number = int.tryParse(value) ?? 0;
-                              if (number > 59) {
-                                minuteController.text = '59';
-                                minuteController.selection = TextSelection.fromPosition(
-                                  const TextPosition(offset: 2),
-                                );
-                              }
-                            }
-                          },
-                        ),
-                      ),
-                    ],
+                  const Icon(Icons.info_outline, size: 20, color: kBlaugrau),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(hint!, style: const TextStyle(fontSize: 14, height: 1.4, color: kTextSoft)),
                   ),
                 ],
               ),
-            ],
-          ),
-          actionsAlignment: MainAxisAlignment.spaceBetween,
-          actions: [
-            TextButton(
-              child: const Text("Abbrechen", style: TextStyle(fontSize: 18)),
-              onPressed: () {
-                Navigator.of(context).pop();
-              },
             ),
-            TextButton(
-              child: const Text("OK", style: TextStyle(fontSize: 18)),
-              onPressed: () {
-                final int? enteredHour = int.tryParse(hourController.text);
-                final int? enteredMinute = int.tryParse(minuteController.text);
-                if (enteredHour != null &&
-                    enteredMinute != null &&
-                    enteredHour >= 0 &&
-                    enteredHour <= 23 &&
-                    enteredMinute >= 0 &&
-                    enteredMinute <= 59) {
-                  Navigator.of(context).pop(TimeOfDay(hour: enteredHour, minute: enteredMinute));
-                }
-              },
-            ),
-          ],
-        );
-      },
-    ).then((picked) async {
-      if (picked != null && picked != selectedWakeTime) {
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setBool('wakeTimeExpired_${widget.device.remoteId.str}', false);
-
-        setState(() {
-          selectedWakeTime = picked;
-        });
-      }
-    });
-  }
-  Future<void> selectTimer(BuildContext context) async {
-  final FocusNode hourFocusNode = FocusNode();
-  final FocusNode minuteFocusNode = FocusNode();
-
-  timerHoursController.text = selectedTimerMinutes != null
-      ? (selectedTimerMinutes! ~/ 60).toString()
-      : '';
-  timerMinutesController.text = selectedTimerMinutes != null
-      ? (selectedTimerMinutes! % 60).toString()
-      : '';
-
-  await showDialog(
-    context: context,
-    builder: (BuildContext context) {
-      Future.delayed(const Duration(milliseconds: 100), () {
-        hourFocusNode.requestFocus();
-      });
-
-      return AlertDialog(
-        shape: RoundedRectangleBorder(
-          side: const BorderSide(color: Color(0xFF7A9CA3), width: 1.5),
-          borderRadius: BorderRadius.circular(12),
-        ),
-        title: const Text("Timer wählen"),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    children: [
-                      TextField(
-                        focusNode: hourFocusNode,
-                        controller: timerHoursController,
-                        keyboardType: TextInputType.number,
-                        style: const TextStyle(color: Color(0xFF7A9CA3)),
-                        cursorColor: Colors.white,
-                        decoration: const InputDecoration(
-                          isDense: true,
-                          contentPadding: EdgeInsets.symmetric(vertical: 8),
-                          border: UnderlineInputBorder(
-                            borderSide: BorderSide(color: Color(0xFF7A9CA3)),
-                          ),
-                          focusedBorder: UnderlineInputBorder(
-                            borderSide: BorderSide(color: Color(0xFF7A9CA3)),
-                          ),
-                        ),
-                        onSubmitted: (_) {
-                          minuteFocusNode.requestFocus();
-                        },
-                      ),
-                      const SizedBox(height: 4),
-                      const Text(
-                        "Stunden",
-                        style: TextStyle(color: Color(0xFF7A9CA3)),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    children: [
-                      TextField(
-                        focusNode: minuteFocusNode,
-                        controller: timerMinutesController,
-                        keyboardType: TextInputType.number,
-                        style: const TextStyle(color: Color(0xFF7A9CA3)),
-                        cursorColor: Colors.white,
-                        decoration: const InputDecoration(
-                          isDense: true,
-                          contentPadding: EdgeInsets.symmetric(vertical: 8),
-                          border: UnderlineInputBorder(
-                            borderSide: BorderSide(color: Color(0xFF7A9CA3)),
-                          ),
-                          focusedBorder: UnderlineInputBorder(
-                            borderSide: BorderSide(color: Color(0xFF7A9CA3)),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      const Text(
-                        "Minuten",
-                        style: TextStyle(color: Color(0xFF7A9CA3)),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            child: const Text("Abbrechen", style: TextStyle(fontSize: 18)),
-            onPressed: () {
-              Navigator.of(context).pop();
-            },
-          ),
-          TextButton(
-            child: const Text("OK", style: TextStyle(fontSize: 18)),
-            onPressed: () {
-              final enteredHours = int.tryParse(timerHoursController.text) ?? 0;
-              final enteredMinutes = int.tryParse(timerMinutesController.text) ?? 0;
-              final totalMinutes = enteredHours * 60 + enteredMinutes;
-              Navigator.of(context).pop(totalMinutes);
-            },
-          ),
-        ],
-      );
-    },
-  ).then((minutes) {
-    if (minutes != null) {
-      setState(() {
-        selectedTimerMinutes = minutes;
-      });
-    }
-  });
-}
-
-
-  void sendWakeTimeToESP() async {
-  if (!widget.device.isConnected) {
-    showErrorSnackbar("❌ bestätigen fehlgeschlagen! Verbinde die Schlafmaske neu.");
-    Navigator.pop(context);
-    return;
-  }
-
-  showFirstTimeUsageHint();
-
-  if (widget.alarmCharacteristic != null && selectedWakeTime != null) {
-    try {
-      String currentTime = DateFormat("HH:mm:ss").format(DateTime.now());
-      String wakeTime =
-          "${selectedWakeTime!.hour.toString().padLeft(2, '0')}:${selectedWakeTime!.minute.toString().padLeft(2, '0')}";
-      String combinedData = "$currentTime|$wakeTime";
-
-      await widget.alarmCharacteristic!.write(utf8.encode(combinedData));
-
-      DateTime now = DateTime.now();
-DateTime nowRounded = DateTime(now.year, now.month, now.day, now.hour, now.minute);
-
-// Berechne Differenz zur letzten vollen Minute + 1 Sekunde Reserve
-int secondsSinceLastFullMinute = now.second;
-int additionalSeconds = secondsSinceLastFullMinute + 1;
-
-// Berechne Ziel-Weckzeit
-DateTime wakeDateTime = DateTime(
-  nowRounded.year,
-  nowRounded.month,
-  nowRounded.day,
-  selectedWakeTime!.hour,
-  selectedWakeTime!.minute,
-).add(Duration(seconds: additionalSeconds));
-
-// Spezialfall: Wenn Weckzeit == aktuelle Uhrzeit, dann auf vorherige Sekunde setzen (wie bisher)
-if (selectedWakeTime!.hour == now.hour && selectedWakeTime!.minute == now.minute) {
-  wakeDateTime = now.subtract(const Duration(seconds: 1));
-} else if (wakeDateTime.isBefore(now)) {
-  wakeDateTime = wakeDateTime.add(const Duration(days: 1));
-}
-
-
-
-
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('lastWakeTime_${widget.device.remoteId.str}', wakeTime);
-      await prefs.setInt('wakeTimestamp_${widget.device.remoteId.str}', wakeDateTime.millisecondsSinceEpoch);
-      await prefs.remove('lastTimerMinutes_${widget.device.remoteId.str}');
-      await prefs.remove('timerStartTime_${widget.device.remoteId.str}');
-
-      if (mounted) {
-        setState(() {
-          sentWakeTime = selectedWakeTime;
-          sentTimerMinutes = null;
-          wakeTimeExpired = false;
-          timerExpired = false;
-          timerStartTime = null;
-        });
-      }
-
-      debugPrint("✅ Weckzeit gesendet: $combinedData ($wakeDateTime)");
-    } catch (e) {
-      debugPrint("⚠️ bestätigen fehlgeschlagen: $e");
-    }
-  }
-}
-
-
-  void sendTimerToESP() async {
-    if (!widget.device.isConnected) {
-      showErrorSnackbar("❌ bestätigen fehlgeschlagen! Verbinde die Schlafmaske neu.");
-      Navigator.pop(context);
-      return;
-    }
-
-    showFirstTimeUsageHint();
-
-    if (widget.timerCharacteristic != null && selectedTimerMinutes != null) {
-      try {
-        String timerValue = selectedTimerMinutes.toString();
-        await widget.timerCharacteristic!.write(utf8.encode(timerValue));
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setInt('lastTimerMinutes_${widget.device.remoteId.str}', selectedTimerMinutes!);
-        await prefs.setInt('timerStartTime_${widget.device.remoteId.str}', DateTime.now().millisecondsSinceEpoch);
-        await prefs.remove('lastWakeTime_${widget.device.remoteId.str}');
-
-        if (mounted) {
-          setState(() {
-            sentTimerMinutes = selectedTimerMinutes;
-            sentWakeTime = null;
-            timerExpired = false;
-            wakeTimeExpired = false;
-            timerStartTime = DateTime.now();
-          });
-          startTimerCountdown();
-        }
-
-        debugPrint("✅ Timer gesendet: $timerValue Minuten");
-      } catch (e) {
-        debugPrint("⚠️ bestätigen fehlgeschlagen: $e");
-      }
-    }
-  }
-
-  void clearWakeTimeOrTimer() async {
-    if (!widget.device.isConnected) {
-      showErrorSnackbar("❌ Löschen fehlgeschlagen! Verbinde die Schlafmaske neu.");
-      Navigator.pop(context);
-      return;
-    }
-    try {
-      await widget.alarmCharacteristic?.write(utf8.encode("CLEAR"));
-      await widget.timerCharacteristic?.write(utf8.encode("CLEAR"));
-
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.remove('lastWakeTime_${widget.device.remoteId.str}');
-      await prefs.remove('lastTimerMinutes_${widget.device.remoteId.str}');
-      await prefs.remove('timerStartTime_${widget.device.remoteId.str}');
-      await prefs.remove('wakeTimeExpired_${widget.device.remoteId.str}'); // <--- Hier löschen wir es auch sauber
-
-      if (mounted) {
-        setState(() {
-          sentWakeTime = null;
-          sentTimerMinutes = null;
-          timerExpired = false;
-          wakeTimeExpired = false;
-          timerStartTime = null;
-        });
-      }
-
-      debugPrint("✅ Weckzeit/Timer gelöscht");
-    } catch (e) {
-      debugPrint("⚠️ Löschen fehlgeschlagen: $e");
-    }
-  }
-  @override
-  Widget build(BuildContext context) {
-    const blaugrau = Color(0xFF7A9CA3);
-
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Lichtwecker einstellen', style: TextStyle(fontSize: 18)),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
-          onPressed: () async {
-            try {
-              await widget.device.disconnect();
-            } catch (e) {
-              debugPrint('⚠️ Fehler beim Trennen der Verbindung: $e');
-            }
-
-            if (context.mounted) {
-              Navigator.pop(context);
-            }
-          },
-        ),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 16.0),
-            child: Center(
-              child: Text(
-                batteryLevel != null ? 'Akku: $batteryLevel%' : '',
-                style: const TextStyle(
-                  color: blaugrau,
-                  fontSize: 16,
-                ),
-              ),
-            ),
-          ),
         ],
       ),
-      body: Padding(
-  padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 24),
-  child: Column(
-    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-    children: [
-          Column(
-            children: [
-              const Text("Weckzeit", style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 8),
-              Text("Aktuelle Weckzeit: $wakeTimeText", style: const TextStyle(fontSize: 20)),
-              const SizedBox(height: 8),
-              SizedBox(
-                width: buttonWidth,
-                child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: blaugrau,
-                    foregroundColor: Colors.white,
-                  ),
-                  onPressed: () => selectWakeTime(context),
-                  child: Text(wakeTimeButtonText(), style: const TextStyle(fontSize: 18)),
-                ),
-              ),
-              const SizedBox(height: 4),
-              SizedBox(
-                width: buttonWidth,
-                child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: blaugrau,
-                    foregroundColor: Colors.white,
-                  ),
-                  onPressed: sendWakeTimeToESP,
-                  child: const Text("Weckzeit bestätigen", style: TextStyle(fontSize: 18)),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 20),
-          Column(
-            children: [
-              const Text("Timer", style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 8),
-              Text("Aktueller Timer: $timerText", style: const TextStyle(fontSize: 20)),
-              const SizedBox(height: 8),
-              SizedBox(
-                width: buttonWidth,
-                child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: blaugrau,
-                    foregroundColor: Colors.white,
-                  ),
-                  onPressed: () => selectTimer(context),
-                  child: Text(timerButtonText(), style: const TextStyle(fontSize: 18)),
-                ),
-              ),
-              const SizedBox(height: 4),
-              SizedBox(
-                width: buttonWidth,
-                child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: blaugrau,
-                    foregroundColor: Colors.white,
-                  ),
-                  onPressed: sendTimerToESP,
-                  child: const Text("Timer bestätigen", style: TextStyle(fontSize: 18)),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 20),
-          SizedBox(
-            width: buttonWidth,
-            child: ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: blaugrau,
-                foregroundColor: Colors.white,
-              ),
-              onPressed: clearWakeTimeOrTimer,
-              child: const Text("Weckzeit/Timer löschen", style: TextStyle(fontSize: 18)),
-            ),
-          ),
-        ],
-      ),
-      ),  
     );
   }
 }
 
-
-
-
-// -------------------------
-// DeviceOverviewPage
-// -------------------------
-
-class DeviceOverviewPage extends StatefulWidget {
-  final String deviceId;
-  final String? lastWakeTime;
-  final int? lastTimerMinutes;
-
-  const DeviceOverviewPage({
-    super.key,
-    required this.deviceId,
-    this.lastWakeTime,
-    this.lastTimerMinutes,
-  });
+class _BatteryBadge extends StatelessWidget {
+  final int percent;
+  const _BatteryBadge({required this.percent});
 
   @override
-  State<DeviceOverviewPage> createState() => _DeviceOverviewPageState();
+  Widget build(BuildContext context) {
+    IconData icon;
+    if (percent >= 90) {
+      icon = Icons.battery_full;
+    } else if (percent >= 60) {
+      icon = Icons.battery_5_bar;
+    } else if (percent >= 35) {
+      icon = Icons.battery_3_bar;
+    } else if (percent >= 15) {
+      icon = Icons.battery_2_bar;
+    } else {
+      icon = Icons.battery_alert;
+    }
+    return Row(
+      children: [
+        RotatedBox(quarterTurns: 1, child: Icon(icon, size: 22, color: kTextSoft)),
+        const SizedBox(width: 4),
+        Text('$percent %', style: const TextStyle(fontSize: 15, color: kTextSoft)),
+      ],
+    );
+  }
 }
 
-class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
-  bool isConnecting = false;
-  BluetoothDevice? targetDevice;
-  StreamSubscription<List<ScanResult>>? scanSubscription;
-
-  int? lastTimerMinutes;
-  int? timerStartTimestamp;
-  Timer? countdownTimer;
-  bool wakeTimeExpired = false;
+class _ModeSwitch extends StatelessWidget {
+  final int mode;
+  final ValueChanged<int> onChanged;
+  const _ModeSwitch({required this.mode, required this.onChanged});
 
   @override
-  void initState() {
-    super.initState();
-    loadTimerStartTime();
-    loadWakeTimeExpiredStatus();
-    startCountdownTimer();
+  Widget build(BuildContext context) {
+    Widget tab(String text, int value) {
+      final sel = mode == value;
+      return Expanded(
+        child: Semantics(
+          selected: sel,
+          button: true,
+          child: GestureDetector(
+            onTap: () => onChanged(value),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              height: 44,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: sel ? kSelected : Colors.transparent,
+                borderRadius: BorderRadius.circular(11),
+              ),
+              child: Text(text,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: sel ? FontWeight.w600 : FontWeight.w500,
+                    color: sel ? Colors.white : kTextDim,
+                  )),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(color: kCard, borderRadius: BorderRadius.circular(14)),
+      child: Row(children: [tab('Uhrzeit', 0), const SizedBox(width: 4), tab('Timer', 1)]),
+    );
   }
+}
+
+class _CircleIconButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  const _CircleIconButton({required this.icon, required this.label, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      label: label,
+      button: true,
+      child: Material(
+        color: const Color(0xFF141A1C),
+        shape: const CircleBorder(),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onTap,
+          child: SizedBox(width: 44, height: 44, child: Icon(icon, color: kBlaugrau, size: 22)),
+        ),
+      ),
+    );
+  }
+}
+
+class _RequirementRow extends StatelessWidget {
+  final bool ok;
+  final String label;
+  final String hint;
+  const _RequirementRow({required this.ok, required this.label, required this.hint});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(ok ? Icons.check_circle : Icons.cancel, color: ok ? kBlaugrau : const Color(0xFFE07A5F), size: 22),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: const TextStyle(color: Colors.white, fontSize: 15)),
+              if (!ok) Text(hint, style: const TextStyle(color: kTextDim, fontSize: 13)),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ============================================================
+// Auswahl mit Scroll-Rad (Weckzeit oder Timer)
+// ============================================================
+
+class TimeWheelSheet extends StatefulWidget {
+  final bool isTimer;
+  final int initialHour;
+  final int initialMinute;
+  const TimeWheelSheet({super.key, required this.isTimer, required this.initialHour, required this.initialMinute});
+
+  @override
+  State<TimeWheelSheet> createState() => _TimeWheelSheetState();
+}
+
+class _TimeWheelSheetState extends State<TimeWheelSheet> {
+  late int hour = widget.initialHour.clamp(0, 23).toInt();
+  late int minute = widget.initialMinute.clamp(0, 59).toInt();
+  late final FixedExtentScrollController hCtrl = FixedExtentScrollController(initialItem: hour);
+  late final FixedExtentScrollController mCtrl = FixedExtentScrollController(initialItem: minute);
 
   @override
   void dispose() {
-    countdownTimer?.cancel();
-    scanSubscription?.cancel();
+    hCtrl.dispose();
+    mCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> loadTimerStartTime() async {
-    final prefs = await SharedPreferences.getInstance();
-    setState(() {
-      lastTimerMinutes = widget.lastTimerMinutes;
-      timerStartTimestamp = prefs.getInt('timerStartTime_${widget.deviceId}');
-    });
-  }
-
-  Future<void> loadWakeTimeExpiredStatus() async {
-  final prefs = await SharedPreferences.getInstance();
-  final wakeTimestamp = prefs.getInt('wakeTimestamp_${widget.deviceId}');
-
-  if (wakeTimestamp != null) {
-    final wakeDateTime = DateTime.fromMillisecondsSinceEpoch(wakeTimestamp);
+  String get summary {
     final now = DateTime.now();
-
-    if (now.isAfter(wakeDateTime) || now.isAtSameMomentAs(wakeDateTime)) {
-      setState(() {
-        wakeTimeExpired = true;
-      });
+    if (widget.isTimer) {
+      final total = hour * 60 + minute;
+      if (total == 0) return 'Bitte eine Dauer wählen';
+      final end = now.add(Duration(minutes: total));
+      return 'Lichtwecker startet um ${_two(end.hour)}:${_two(end.minute)}';
     }
-  }
-}
-
-
-  void startCountdownTimer() {
-    countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) {
-        checkWakeTimeExpired();
-        setState(() {});
-      }
-    });
+    final at = nextOccurrence(hour, minute, now);
+    return 'Lichtwecker startet in ${formatHm((at.difference(now).inSeconds / 60).ceil())}';
   }
 
-  void checkWakeTimeExpired() async {
-  final prefs = await SharedPreferences.getInstance();
-  final wakeTimestamp = prefs.getInt('wakeTimestamp_${widget.deviceId}');
-
-  if (wakeTimestamp != null) {
-    final wakeDateTime = DateTime.fromMillisecondsSinceEpoch(wakeTimestamp);
-    final now = DateTime.now();
-
-    // Exakte Prüfung inklusive Sekunden
-    if ((now.isAfter(wakeDateTime) || now.isAtSameMomentAs(wakeDateTime)) && !wakeTimeExpired) {
-      setState(() {
-        wakeTimeExpired = true;
-      });
-    }
-  }
-}
-
-
-  String get wakeTimeText {
-    if (widget.lastWakeTime != null) {
-      if (wakeTimeExpired) {
-        return "Weckzeit abgelaufen (${widget.lastWakeTime!})";
-      } else {
-        return widget.lastWakeTime!;
-      }
-    }
-    return "Nicht aktiv";
-  }
-
-  String formatDuration(Duration duration) {
-  final hours = duration.inHours;
-  final minutes = duration.inMinutes.remainder(60).toString().padLeft(2, '0');
-  final seconds = duration.inSeconds.remainder(60).toString().padLeft(2, '0');
-  return '$hours:$minutes:$seconds';
-}
-
-
-  String get timerText {
-    if (lastTimerMinutes != null && timerStartTimestamp != null) {
-      final startTime = DateTime.fromMillisecondsSinceEpoch(timerStartTimestamp!);
-      final now = DateTime.now();
-      final totalDuration = Duration(minutes: lastTimerMinutes!);
-      final elapsed = now.difference(startTime);
-      final remaining = totalDuration - elapsed;
-
-      if (remaining.isNegative) {
-        final originalHours = (lastTimerMinutes! ~/ 60);
-        final originalMinutes = (lastTimerMinutes! % 60);
-        return "Timer abgelaufen (${originalHours}h ${originalMinutes}min)";
-      } else {
-        return formatDuration(remaining);
-      }
-    }
-    return "Nicht aktiv";
-  }
-
-  void showErrorSnackbar(String message) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
+  Widget wheel(FixedExtentScrollController ctrl, int count, ValueChanged<int> onChanged, String unit) {
+    return Expanded(
+      child: CupertinoPicker(
+        scrollController: ctrl,
+        itemExtent: 46,
+        looping: true,
+        selectionOverlay: const SizedBox.shrink(),
+        onSelectedItemChanged: (i) => setState(() => onChanged(i)),
+        children: [
+          for (var i = 0; i < count; i++)
+            Center(
+              child: Text(
+                widget.isTimer ? '$i $unit' : _two(i),
+                style: const TextStyle(fontSize: 26, color: Colors.white, fontFeatures: [FontFeature.tabularFigures()]),
+              ),
+            ),
+        ],
+      ),
     );
-  }
-
-  Future<void> connectToDeviceById() async {
-    setState(() {
-      isConnecting = true;
-    });
-
-    try {
-      await FlutterBluePlus.startScan(timeout: const Duration(seconds: 5));
-
-      scanSubscription = FlutterBluePlus.scanResults.listen((results) async {
-        for (var result in results) {
-          if (result.device.remoteId.str == widget.deviceId) {
-            targetDevice = result.device;
-            await FlutterBluePlus.stopScan();
-            await scanSubscription?.cancel();
-            await establishConnection(targetDevice!);
-            return;
-          }
-        }
-      });
-
-      await Future.delayed(const Duration(seconds: 6));
-
-      if (targetDevice == null) {
-        throw Exception("Gerät nicht gefunden");
-      }
-    } catch (e) {
-      if (!mounted) return;
-      Navigator.pop(context);
-      showErrorSnackbar("❌ Verbindung fehlgeschlagen! Drücke den Startknopf der Schlafmaske, aktualisiere die Geräteliste und versuche es dann erneut.");
-    } finally {
-      if (mounted) {
-        setState(() {
-          isConnecting = false;
-        });
-      }
-    }
-  }
-
-  Future<void> establishConnection(BluetoothDevice device) async {
-    try {
-      await device.connect(timeout: const Duration(seconds: 6));
-      List<BluetoothService> services = await device.discoverServices();
-
-      BluetoothCharacteristic? alarmCharacteristic;
-      BluetoothCharacteristic? timerCharacteristic;
-      BluetoothCharacteristic? batteryCharacteristic;
-
-      for (var service in services) {
-        for (var characteristic in service.characteristics) {
-          final uuid = characteristic.uuid.toString();
-          if (uuid == "abcdef03-1234-5678-1234-56789abcdef0") {
-            alarmCharacteristic = characteristic;
-          } else if (uuid == "abcdef04-1234-5678-1234-56789abcdef0") {
-            timerCharacteristic = characteristic;
-          } else if (uuid == "abcdef06-1234-5678-1234-56789abcdef0") {
-            batteryCharacteristic = characteristic;
-          }
-        }
-      }
-
-      if (alarmCharacteristic == null || timerCharacteristic == null) {
-        throw Exception("Charakteristiken nicht gefunden");
-      }
-
-      if (!mounted) return;
-
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(
-          builder: (_) => DeviceControlPage(
-            device: device,
-            alarmCharacteristic: alarmCharacteristic,
-            timerCharacteristic: timerCharacteristic,
-            batteryCharacteristic: batteryCharacteristic,
-          ),
-        ),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      Navigator.pop(context);
-      showErrorSnackbar("❌ Verbindung fehlgeschlagen! Drücke den Startknopf der Schlafmaske, aktualisiere die Geräteliste und versuche es dann erneut.");
-    }
   }
 
   @override
   Widget build(BuildContext context) {
-    const blaugrau = Color(0xFF7A9CA3);
-
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Eingestellter Lichtwecker', style: TextStyle(fontSize: 18)),
+    final valid = !widget.isTimer || hour * 60 + minute > 0;
+    return Container(
+      decoration: const BoxDecoration(
+        color: kCard,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
-      body: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            const Text("Weckzeit", style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 12),
-            Text("Aktuelle Weckzeit: $wakeTimeText", style: const TextStyle(fontSize: 20)),
-            const SizedBox(height: 181),
-            const Text("Timer", style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 8),
-            Text("Aktueller Timer: $timerText", style: const TextStyle(fontSize: 20)),
-            const Spacer(),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+      padding: EdgeInsets.fromLTRB(20, 12, 20, 20 + MediaQuery.of(context).padding.bottom),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Center(
+            child: Container(
+              width: 40,
+              height: 5,
+              decoration: BoxDecoration(color: kBorder, borderRadius: BorderRadius.circular(3)),
+            ),
+          ),
+          const SizedBox(height: 18),
+          Text(widget.isTimer ? 'Timer wählen' : 'Weckzeit wählen',
+              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600, color: Colors.white)),
+          const SizedBox(height: 4),
+          Text(
+            widget.isTimer ? 'Nach dieser Zeit wird es langsam hell.' : 'Ab dieser Uhrzeit wird es langsam hell.',
+            style: const TextStyle(fontSize: 14, color: kTextDim),
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            height: 230,
+            child: Stack(
+              alignment: Alignment.center,
               children: [
-                const Icon(Icons.info, color: blaugrau),
-                const SizedBox(width: 8),
-                const Expanded(
-                  child: Text(
-                    "Zum Ändern oder Löschen von Timer oder Weckzeit bitte die Schlafmaske starten und verbinden.",
-                    style: TextStyle(color: blaugrau),
-                  ),
+                Container(
+                  height: 46,
+                  decoration: BoxDecoration(color: kCardInner, borderRadius: BorderRadius.circular(12)),
+                ),
+                Row(
+                  children: [
+                    wheel(hCtrl, 24, (i) => hour = i, 'h'),
+                    if (!widget.isTimer)
+                      const Text(':', style: TextStyle(fontSize: 26, color: Colors.white)),
+                    wheel(mCtrl, 60, (i) => minute = i, 'min'),
+                  ],
                 ),
               ],
             ),
-            const SizedBox(height: 24),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                style: ButtonStyle(
-                  backgroundColor: WidgetStateProperty.all<Color>(blaugrau),
-                  foregroundColor: WidgetStateProperty.all<Color>(Colors.white),
-                  overlayColor: WidgetStateProperty.all<Color>(Colors.transparent),
+          ),
+          const SizedBox(height: 8),
+          Text(summary, textAlign: TextAlign.center, style: const TextStyle(fontSize: 14, color: kTextSoft)),
+          const SizedBox(height: 18),
+          Row(
+            children: [
+              Expanded(
+                child: SizedBox(
+                  height: 56,
+                  child: OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: kTextSoft,
+                      side: const BorderSide(color: kBorder),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                      textStyle: const TextStyle(fontSize: 17, fontWeight: FontWeight.w500),
+                    ),
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('Abbrechen'),
+                  ),
                 ),
-                onPressed: isConnecting ? null : connectToDeviceById,
-                child: Text(
-                  isConnecting ? "Verbinden..." : "Schlafmaske verbinden",
-                  style: const TextStyle(fontSize: 18),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: SizedBox(
+                  height: 56,
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: kBlaugrau,
+                      foregroundColor: kOnAccent,
+                      disabledBackgroundColor: kTrack,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                      textStyle: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+                    ),
+                    onPressed: valid ? () => Navigator.pop(context, [hour, minute]) : null,
+                    child: const Text('Speichern'),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ============================================================
+// Hilfe
+// ============================================================
+
+class InfoPage extends StatelessWidget {
+  const InfoPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    const items = [
+      (
+        'Wie verbinde ich die Schlafmaske?',
+        'Drück den Startknopf der Maske. Die App sucht automatisch und verbindet sich, sobald die Maske '
+            'gefunden wird.\n\nDanach hast du etwa 60 Sekunden Zeit zum Einstellen – dann schaltet die Maske '
+            'Bluetooth ab, um Akku zu sparen.'
+      ),
+      (
+        'Wie stelle ich den Lichtwecker ein?',
+        'Wähle unten „Uhrzeit“ (feste Weckzeit) oder „Timer“ (nach einer bestimmten Dauer), tippe auf den Button '
+            'und stell die Zeit am Rad ein. Mit „Speichern“ wird sie direkt an die Maske geschickt.'
+      ),
+      (
+        'Wie weckt mich der Lichtwecker?',
+        'Zur Weckzeit werden die LEDs 10 Minuten lang langsam heller und bleiben danach 10 Minuten auf voller '
+            'Helligkeit.\n\nStell zusätzlich einen akustischen Wecker, der kurz vor dem Ausgehen der LEDs klingelt.'
+      ),
+      (
+        'Sehe ich meine Weckzeit auch ohne Verbindung?',
+        'Ja. Die zuletzt gespeicherte Weckzeit bzw. der Timer bleibt auf der Startseite sichtbar. Zum Ändern oder '
+            'Löschen muss die Maske verbunden sein.'
+      ),
+      (
+        'Ich habe mehrere Masken.',
+        'Wische auf der Masken-Karte nach links oder rechts, um eine andere Maske auszuwählen. Gedrückt halten '
+            'entfernt eine Maske aus der App.'
+      ),
+    ];
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Hilfe')),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+        children: [
+          for (final (q, a) in items)
+            Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              decoration: BoxDecoration(color: kCard, borderRadius: BorderRadius.circular(16)),
+              child: Theme(
+                data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+                child: ExpansionTile(
+                  iconColor: kBlaugrau,
+                  collapsedIconColor: kBlaugrau,
+                  title: Text(q, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Colors.white)),
+                  childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                  expandedAlignment: Alignment.centerLeft,
+                  children: [Text(a, style: const TextStyle(fontSize: 15, height: 1.45, color: kTextSoft))],
                 ),
               ),
             ),
-          ],
-        ),
+        ],
       ),
     );
   }
