@@ -35,6 +35,8 @@ const kUuidStatus = 'abcdef07-1234-5678-1234-56789abcdef0';
 /// Ab Firmware v6: eigener Name der Maske (lesen/schreiben, max. 20 Byte)
 const kUuidName = 'abcdef08-1234-5678-1234-56789abcdef0';
 const kMaxNameBytes = 20;
+/// Ab Firmware v8: Firmware-Version (z. B. "v8")
+const kUuidVersion = 'abcdef09-1234-5678-1234-56789abcdef0';
 
 /// Die Maske schaltet Bluetooth 60 s nach dem Start ab. Die App kennt den
 /// Startzeitpunkt nicht genau, deshalb wird ab dem Verbinden etwas knapper gerechnet.
@@ -413,7 +415,26 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
   }
 
+  /// Firmware-Version merken (für die Anzeige im Masken-Menü, auch ohne Verbindung).
+  /// Ältere Firmware ohne Versions-Kanal: "v7 oder älter".
+  Future<void> _readFirmwareVersion(String id, BluetoothCharacteristic? c) async {
+    var version = 'v7 oder älter';
+    if (c != null) {
+      try {
+        final v = utf8.decode(await c.read(), allowMalformed: true).trim();
+        if (v.isNotEmpty) version = v;
+      } catch (e) {
+        debugPrint('Firmware-Version lesen fehlgeschlagen: $e');
+      }
+    }
+    final p = await SharedPreferences.getInstance();
+    await p.setString('fwVersion_$id', version);
+  }
+
   Future<void> _maskMenu(String id) async {
+    final p = await SharedPreferences.getInstance();
+    final fw = p.getString('fwVersion_$id');
+    if (!mounted) return;
     final choice = await showModalBottomSheet<String>(
       context: context,
       backgroundColor: Colors.transparent,
@@ -431,8 +452,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             const SizedBox(height: 12),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              child: Text(maskLabel(id),
-                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: Colors.white)),
+              child: Column(
+                children: [
+                  Text(maskLabel(id),
+                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: Colors.white)),
+                  const SizedBox(height: 2),
+                  Text('(Firmware ${fw ?? 'unbekannt'})', style: const TextStyle(fontSize: 12, color: kTextDim)),
+                ],
+              ),
             ),
             ListTile(
               leading: const Icon(Icons.edit_outlined, color: kBlaugrau),
@@ -606,7 +633,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       await device.connect(timeout: const Duration(seconds: 6));
       final services = await device.discoverServices();
 
-      BluetoothCharacteristic? a, t, b, st, nm;
+      BluetoothCharacteristic? a, t, b, st, nm, ver;
       for (final s in services) {
         for (final c in s.characteristics) {
           final u = c.uuid.toString().toLowerCase();
@@ -615,6 +642,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           if (u == kUuidBattery) b = c;
           if (u == kUuidStatus) st = c;
           if (u == kUuidName) nm = c;
+          if (u == kUuidVersion) ver = c;
         }
       }
       if (a == null || t == null) throw Exception('Charakteristiken nicht gefunden');
@@ -622,6 +650,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (!knownIds.contains(id)) knownIds.add(id);
       knownNames.putIfAbsent(id, () => kDeviceName);
       await _syncName(id, nm);
+      await _readFirmwareVersion(id, ver);
       await _saveKnownDevices();
       alarms[id] = await AlarmInfo.load(id);
 
