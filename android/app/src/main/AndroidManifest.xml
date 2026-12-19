@@ -15,6 +15,9 @@
     <!-- Handywecker: Wecker bzw. Timer in der Uhr-App stellen -->
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM"/>
 
+    <!-- Mitteilung mit dem gestellten Lichtwecker (ab Android 13 mit Rückfrage) -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+
 
     <!-- Sicherstellen, dass BLE unterstützt wird -->
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="true"/>
