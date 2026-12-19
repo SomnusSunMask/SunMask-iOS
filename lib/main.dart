@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
+import 'dart:math' as math;
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -57,6 +58,10 @@ const kLowBattery = 25;
 const kReconnectPause = Duration(seconds: 5);
 
 const _systemChannel = MethodChannel('somnus/system');
+const _alarmChannel = MethodChannel('somnus/alarm');
+
+/// Gespeicherte Wecker bzw. Timer je Maske
+const kMaxPresets = 5;
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -244,6 +249,117 @@ String wakePayload(DateTime start, DateTime now) {
   final startSec = start.hour * 3600 + start.minute * 60;
   final cur = ((startSec - delta) % 86400 + 86400) % 86400;
   return '${_two(cur ~/ 3600)}:${_two((cur % 3600) ~/ 60)}:${_two(cur % 60)}|${_two(start.hour)}:${_two(start.minute)}';
+}
+
+// ============================================================
+// Handywecker: iOS ab 26 über AlarmKit (klingelt wie ein Wecker, auch lautlos),
+// Android über die Uhr-App. Wird nach dem Stellen des Lichtweckers mitgestellt,
+// wenn der Schalter "Handywecker mitstellen" an ist.
+// ============================================================
+
+class PhoneAlarm {
+  static bool? _supported;
+
+  static Future<bool> supported() async {
+    if (_supported != null) return _supported!;
+    try {
+      _supported = await _alarmChannel.invokeMethod<bool>('supported') ?? false;
+    } catch (_) {
+      _supported = false;
+    }
+    return _supported!;
+  }
+
+  /// iOS fragt beim ersten Mal nach der Erlaubnis; Android braucht keine.
+  static Future<bool> authorize() async {
+    try {
+      return await _alarmChannel.invokeMethod<bool>('authorize') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> enabled() async =>
+      (await SharedPreferences.getInstance()).getBool('phoneAlarmEnabled') ?? false;
+
+  static Future<void> setEnabled(bool on) async =>
+      (await SharedPreferences.getInstance()).setBool('phoneAlarmEnabled', on);
+
+  /// Nach dem Stellen des Lichtweckers: Handywecker stellen (Schalter an) bzw. den alten
+  /// entfernen (Schalter aus). Liefert einen kurzen Zusatz für die Meldung.
+  static Future<String> afterLightAlarm(String maskId, DateTime at, {required bool isTimer, required int minutes}) async {
+    if (!await supported()) return '';
+    if (!await enabled()) return cancel(maskId);
+    final p = await SharedPreferences.getInstance();
+    final text = isTimer ? 'Timer' : '${_two(at.hour)}:${_two(at.minute)}';
+    try {
+      if (Platform.isIOS) {
+        await _cancelIos(p, maskId);
+        final r = await _alarmChannel.invokeMapMethod<String, dynamic>('set', {
+          'time': at.millisecondsSinceEpoch,
+          'title': isTimer ? 'Somnus · Timer abgelaufen' : 'Somnus · Zeit aufzustehen',
+        });
+        if (r?['ok'] == true && r?['id'] is String) {
+          await p.setString('phoneAlarmId_$maskId', r!['id'] as String);
+          await p.setInt('phoneAlarmAt_$maskId', at.millisecondsSinceEpoch);
+          return ' · Handywecker gestellt';
+        }
+        if (r?['error'] == 'denied') return ' · Handywecker nicht erlaubt (Einstellungen › Somnus)';
+        return ' · Handywecker konnte nicht gestellt werden';
+      }
+      // Android: Die Uhr-App übernimmt den Wecker. Löschen kann die App ihn dort nicht.
+      final old = _pendingAndroid(p, maskId);
+      final ok = isTimer
+          ? await _alarmChannel.invokeMethod<bool>('setTimer', {'seconds': minutes * 60, 'message': 'Somnus'})
+          : await _alarmChannel.invokeMethod<bool>('setAlarm', {'hour': at.hour, 'minute': at.minute, 'message': 'Somnus'});
+      if (ok != true) return ' · Handywecker konnte nicht gestellt werden';
+      await p.setString('phoneAlarmText_$maskId', text);
+      await p.setInt('phoneAlarmAt_$maskId', at.millisecondsSinceEpoch);
+      if (old != null && (old != text || isTimer)) return ' · Handywecker gestellt – den alten ($old) bitte in der Uhr-App löschen';
+      return ' · Handywecker gestellt';
+    } catch (e) {
+      debugPrint('Handywecker fehlgeschlagen: $e');
+      return ' · Handywecker konnte nicht gestellt werden';
+    }
+  }
+
+  /// Handywecker der Maske entfernen (iOS) bzw. daran erinnern (Android).
+  static Future<String> cancel(String maskId) async {
+    if (!await supported()) return '';
+    final p = await SharedPreferences.getInstance();
+    try {
+      if (Platform.isIOS) {
+        final had = p.getString('phoneAlarmId_$maskId') != null && _isFuture(p, maskId);
+        await _cancelIos(p, maskId);
+        return had ? ' · Handywecker entfernt' : '';
+      }
+      final old = _pendingAndroid(p, maskId);
+      await p.remove('phoneAlarmText_$maskId');
+      await p.remove('phoneAlarmAt_$maskId');
+      return old != null ? ' · Handywecker ($old) bitte in der Uhr-App löschen' : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  static bool _isFuture(SharedPreferences p, String maskId) {
+    final at = p.getInt('phoneAlarmAt_$maskId');
+    return at != null && DateTime.fromMillisecondsSinceEpoch(at).isAfter(DateTime.now());
+  }
+
+  static String? _pendingAndroid(SharedPreferences p, String maskId) =>
+      _isFuture(p, maskId) ? p.getString('phoneAlarmText_$maskId') : null;
+
+  static Future<void> _cancelIos(SharedPreferences p, String maskId) async {
+    final old = p.getString('phoneAlarmId_$maskId');
+    if (old != null) {
+      try {
+        await _alarmChannel.invokeMethod('cancel', old);
+      } catch (_) {}
+    }
+    await p.remove('phoneAlarmId_$maskId');
+    await p.remove('phoneAlarmAt_$maskId');
+  }
 }
 
 // ============================================================
@@ -825,8 +941,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       final info = await AlarmInfo.saveWake(id, wakeAt);
       if (!mounted) return;
       setState(() => alarms[id] = info);
+      final phone = await PhoneAlarm.afterLightAlarm(id, wakeAt, isTimer: false, minutes: 0);
       final day = isSameDay(wakeAt, now) ? '' : 'morgen ';
-      _snack('✓ Weckzeit $day${info.wakeTime} gespeichert${_batteryNote()}');
+      _snack('✓ Weckzeit $day${info.wakeTime} gespeichert$phone${_batteryNote()}');
       _showUsageHintOnce();
     } catch (e) {
       debugPrint('Weckzeit senden fehlgeschlagen: $e');
@@ -852,7 +969,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       final info = await AlarmInfo.saveTimer(id, minutes, DateTime.now());
       if (!mounted) return;
       setState(() => alarms[id] = info);
-      _snack('✓ Timer ${formatHm(minutes)} gestartet${_batteryNote()}');
+      final phone = await PhoneAlarm.afterLightAlarm(id, info.timerEnd!, isTimer: true, minutes: minutes);
+      _snack('✓ Timer ${formatHm(minutes)} gestartet$phone${_batteryNote()}');
       _showUsageHintOnce();
     } catch (e) {
       debugPrint('Timer senden fehlgeschlagen: $e');
@@ -873,7 +991,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       await AlarmInfo.clear(id);
       if (!mounted) return;
       setState(() => alarms[id] = const AlarmInfo());
-      _snack('Lichtwecker gelöscht');
+      final phone = await PhoneAlarm.cancel(id);
+      _snack('Lichtwecker gelöscht$phone');
     } catch (e) {
       debugPrint('Löschen fehlgeschlagen: $e');
       _snack('Nicht gelöscht – bitte Maske neu starten und erneut versuchen.');
@@ -890,13 +1009,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(text), duration: const Duration(seconds: 4)));
+      ..showSnackBar(SnackBar(content: Text(text), duration: Duration(seconds: text.length > 70 ? 7 : 4)));
   }
 
   // ---------------- Auswahl (Scroll-Rad) ----------------
 
   Future<void> _openPicker() async {
-    final info = alarms[selectedId ?? ''] ?? const AlarmInfo();
+    final id = selectedId;
+    if (id == null) return;
+    final info = alarms[id] ?? const AlarmInfo();
+    final phone = await PhoneAlarm.supported();
+    if (!mounted) return;
     if (mode == 0) {
       int h = 7, m = 0;
       if (info.wakeTime != null) {
@@ -908,7 +1031,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         context: context,
         backgroundColor: Colors.transparent,
         isScrollControlled: true,
-        builder: (_) => TimeWheelSheet(isTimer: false, initialHour: h, initialMinute: m),
+        builder: (_) => TimeWheelSheet(
+          isTimer: false,
+          initialHour: h,
+          initialMinute: m,
+          maskId: id,
+          phoneAlarmSupported: phone,
+        ),
       );
       if (r != null) await _sendWake(r[0], r[1]);
     } else {
@@ -918,7 +1047,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         context: context,
         backgroundColor: Colors.transparent,
         isScrollControlled: true,
-        builder: (_) => TimeWheelSheet(isTimer: true, initialHour: total ~/ 60, initialMinute: total % 60),
+        builder: (_) => TimeWheelSheet(
+          isTimer: true,
+          initialHour: total ~/ 60,
+          initialMinute: total % 60,
+          maskId: id,
+          phoneAlarmSupported: phone,
+        ),
       );
       if (r != null) await _sendTimer(r[0] * 60 + r[1]);
     }
@@ -961,7 +1096,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           'Die eingestellte Zeit ist die Uhrzeit, zu der du wach bist.\n\n'
           'Der Sonnenaufgang beginnt 19 Minuten vorher: Die LEDs werden 10 Minuten lang langsam '
           'heller und bleiben dann auf voller Helligkeit. Eine Minute nach deiner Weckzeit gehen sie aus.\n\n'
-          'Stell deinen Ton-Wecker einfach auf deine Weckzeit.',
+          'Für einen Ton-Wecker schalte beim Stellen „Handywecker mitstellen“ ein – '
+          'oder stell deinen Wecker selbst auf deine Weckzeit.',
         ),
         actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('Verstanden'))],
       ),
@@ -1609,7 +1745,16 @@ class TimeWheelSheet extends StatefulWidget {
   final bool isTimer;
   final int initialHour;
   final int initialMinute;
-  const TimeWheelSheet({super.key, required this.isTimer, required this.initialHour, required this.initialMinute});
+  final String maskId;
+  final bool phoneAlarmSupported;
+  const TimeWheelSheet({
+    super.key,
+    required this.isTimer,
+    required this.initialHour,
+    required this.initialMinute,
+    required this.maskId,
+    this.phoneAlarmSupported = false,
+  });
 
   @override
   State<TimeWheelSheet> createState() => _TimeWheelSheetState();
@@ -1617,15 +1762,130 @@ class TimeWheelSheet extends StatefulWidget {
 
 class _TimeWheelSheetState extends State<TimeWheelSheet> {
   late int hour = widget.initialHour.clamp(0, 23).toInt();
-  late int minute = widget.initialMinute.clamp(0, 59).toInt();
+  // Zuletzt bewusst gewählte Minute: Dreht man beim Timer kurz über 0 Stunden, bleibt sie erhalten.
+  late int wantedMinute = widget.initialMinute.clamp(0, 59).toInt();
+  late int minute = math.max(wantedMinute, minOffset);
   late final FixedExtentScrollController hCtrl = FixedExtentScrollController(initialItem: hour);
-  late final FixedExtentScrollController mCtrl = FixedExtentScrollController(initialItem: minute);
+  late FixedExtentScrollController mCtrl = FixedExtentScrollController(initialItem: minute - minOffset);
+  int minuteWheelGen = 0;
+
+  List<int> presets = []; // Uhrzeit: Minuten ab Mitternacht; Timer: Dauer in Minuten
+  bool phoneAlarm = false;
+  bool phoneDenied = false;
+
+  /// Timer mit 0 Stunden: Das Minutenrad beginnt bei 20 (kürzer geht nicht).
+  int get minOffset => widget.isTimer && hour == 0 ? kMinLeadMinutes : 0;
+  int get value => hour * 60 + minute;
+  String get _presetKey => '${widget.isTimer ? 'presetTimers' : 'presetWakes'}_${widget.maskId}';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final p = await SharedPreferences.getInstance();
+    final list = (p.getStringList(_presetKey) ?? []).map(int.tryParse).whereType<int>().toList()..sort();
+    final on = p.getBool('phoneAlarmEnabled') ?? false;
+    if (!mounted) return;
+    setState(() {
+      presets = list;
+      phoneAlarm = on;
+    });
+  }
 
   @override
   void dispose() {
     hCtrl.dispose();
     mCtrl.dispose();
     super.dispose();
+  }
+
+  void _onHour(int h) {
+    final before = minOffset;
+    hour = h;
+    if (minOffset != before) {
+      minute = math.max(wantedMinute, minOffset);
+      _newMinuteWheel();
+    }
+  }
+
+  void _onMinute(int i) {
+    minute = i + minOffset;
+    wantedMinute = minute;
+  }
+
+  /// Das Minutenrad hat beim Timer je nach Stunde 40 oder 60 Einträge – dann wird es neu aufgebaut.
+  void _newMinuteWheel() {
+    final old = mCtrl;
+    mCtrl = FixedExtentScrollController(initialItem: minute - minOffset);
+    minuteWheelGen++;
+    WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
+  }
+
+  // ---------------- Gemerkte Zeiten ----------------
+
+  String _presetLabel(int v) => widget.isTimer ? formatHm(v) : '${_two(v ~/ 60)}:${_two(v % 60)}';
+
+  void _applyPreset(int v) {
+    setState(() {
+      hour = v ~/ 60;
+      wantedMinute = v % 60;
+      minute = math.max(wantedMinute, minOffset);
+      _newMinuteWheel();
+    });
+    final cur = hCtrl.selectedItem;
+    hCtrl.jumpToItem(cur - (cur % 24) + hour);
+  }
+
+  Future<void> _savePresets() async {
+    final p = await SharedPreferences.getInstance();
+    await p.setStringList(_presetKey, presets.map((e) => '$e').toList());
+  }
+
+  void _addPreset() {
+    if (presets.length >= kMaxPresets || presets.contains(value)) return;
+    HapticFeedback.selectionClick();
+    setState(() => presets = [...presets, value]..sort());
+    _savePresets();
+  }
+
+  Future<void> _removePreset(int v) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('„${_presetLabel(v)}“ entfernen?'),
+        content: Text(widget.isTimer ? 'Der gemerkte Timer wird gelöscht.' : 'Die gemerkte Weckzeit wird gelöscht.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Abbrechen')),
+          TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Entfernen')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => presets = presets.where((e) => e != v).toList());
+    _savePresets();
+  }
+
+  // ---------------- Handywecker ----------------
+
+  Future<void> _togglePhone(bool on) async {
+    if (on && !await PhoneAlarm.authorize()) {
+      if (!mounted) return;
+      setState(() {
+        phoneAlarm = false;
+        phoneDenied = true;
+      });
+      await PhoneAlarm.setEnabled(false);
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      phoneAlarm = on;
+      phoneDenied = false;
+    });
+    await PhoneAlarm.setEnabled(on);
   }
 
   String get summary {
@@ -1648,9 +1908,11 @@ class _TimeWheelSheetState extends State<TimeWheelSheet> {
     return 'Morgen · $inText';
   }
 
-  Widget wheel(FixedExtentScrollController ctrl, int count, ValueChanged<int> onChanged, String unit) {
+  Widget wheel(FixedExtentScrollController ctrl, int count, int offset, ValueChanged<int> onChanged, String unit,
+      {Key? key}) {
     return Expanded(
       child: CupertinoPicker(
+        key: key,
         scrollController: ctrl,
         itemExtent: 46,
         looping: true,
@@ -1660,9 +1922,64 @@ class _TimeWheelSheetState extends State<TimeWheelSheet> {
           for (var i = 0; i < count; i++)
             Center(
               child: Text(
-                widget.isTimer ? '$i $unit' : _two(i),
+                widget.isTimer ? '${i + offset} $unit' : _two(i + offset),
                 style: const TextStyle(fontSize: 26, color: Colors.white, fontFeatures: [FontFeature.tabularFigures()]),
               ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _presetRow() {
+    final canAdd = presets.length < kMaxPresets && !presets.contains(value);
+    return SizedBox(
+      height: 38,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        children: [
+          for (final v in presets)
+            _PresetChip(
+              label: _presetLabel(v),
+              selected: v == value,
+              onTap: () => _applyPreset(v),
+              onLongPress: () => _removePreset(v),
+            ),
+          if (canAdd) _PresetChip(label: 'Merken', icon: Icons.add, onTap: _addPreset),
+        ],
+      ),
+    );
+  }
+
+  Widget _phoneRow() {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 4, 8, 4),
+      decoration: BoxDecoration(color: kCardInner, borderRadius: BorderRadius.circular(12)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.notifications_active_outlined, size: 20, color: kBlaugrau),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Text('Handywecker mitstellen', style: TextStyle(fontSize: 15, color: Colors.white)),
+              ),
+              Switch(
+                value: phoneAlarm,
+                onChanged: _togglePhone,
+                activeTrackColor: kBlaugrau,
+                inactiveTrackColor: kTrack,
+                thumbColor: const WidgetStatePropertyAll(Colors.white),
+                trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+              ),
+            ],
+          ),
+          if (phoneDenied)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 8, right: 6),
+              child: Text('Nicht erlaubt – in den Einstellungen unter Somnus „Wecker“ erlauben.',
+                  style: TextStyle(fontSize: 13, color: kWarn)),
             ),
         ],
       ),
@@ -1697,9 +2014,11 @@ class _TimeWheelSheetState extends State<TimeWheelSheet> {
             widget.isTimer ? 'Nach dieser Zeit bist du wach.' : 'Zu dieser Uhrzeit bist du wach.',
             style: const TextStyle(fontSize: 14, color: kTextDim),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 14),
+          _presetRow(),
+          const SizedBox(height: 6),
           SizedBox(
-            height: 230,
+            height: 210,
             child: Stack(
               alignment: Alignment.center,
               children: [
@@ -1709,10 +2028,10 @@ class _TimeWheelSheetState extends State<TimeWheelSheet> {
                 ),
                 Row(
                   children: [
-                    wheel(hCtrl, 24, (i) => hour = i, 'h'),
+                    wheel(hCtrl, 24, 0, _onHour, 'h'),
                     if (!widget.isTimer)
                       const Text(':', style: TextStyle(fontSize: 26, color: Colors.white)),
-                    wheel(mCtrl, 60, (i) => minute = i, 'min'),
+                    wheel(mCtrl, 60 - minOffset, minOffset, _onMinute, 'min', key: ValueKey(minuteWheelGen)),
                   ],
                 ),
               ],
@@ -1720,6 +2039,10 @@ class _TimeWheelSheetState extends State<TimeWheelSheet> {
           ),
           const SizedBox(height: 8),
           Text(summary, textAlign: TextAlign.center, style: const TextStyle(fontSize: 14, color: kTextSoft)),
+          if (widget.phoneAlarmSupported) ...[
+            const SizedBox(height: 14),
+            _phoneRow(),
+          ],
           const SizedBox(height: 18),
           Row(
             children: [
@@ -1763,6 +2086,51 @@ class _TimeWheelSheetState extends State<TimeWheelSheet> {
   }
 }
 
+class _PresetChip extends StatelessWidget {
+  final String label;
+  final IconData? icon;
+  final bool selected;
+  final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+  const _PresetChip({required this.label, required this.onTap, this.icon, this.selected = false, this.onLongPress});
+
+  @override
+  Widget build(BuildContext context) {
+    final isAdd = icon != null;
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: Material(
+        color: selected ? kSelected : (isAdd ? Colors.transparent : kCardInner),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(19),
+          side: BorderSide(color: selected ? kBlaugrau : (isAdd ? kBorder : Colors.transparent)),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(19),
+          onTap: onTap,
+          onLongPress: onLongPress,
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: isAdd ? 12 : 14),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (isAdd) ...[Icon(icon, size: 18, color: kBlaugrau), const SizedBox(width: 4)],
+                Text(label,
+                    style: TextStyle(
+                      fontSize: 15,
+                      color: isAdd ? kBlaugrau : Colors.white,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    )),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 // ============================================================
 // Hilfe
 // ============================================================
@@ -1789,7 +2157,7 @@ class InfoPage extends StatelessWidget {
       'Weckzeit und Timer',
       'Uhrzeit: die Uhrzeit, zu der du wach sein möchtest. Timer: nach dieser Dauer bist du wach.\n\n'
           'Jeder Wecker braucht mindestens 20 Minuten Vorlauf, damit der ganze Sonnenaufgang Platz hat. '
-          'Ein Timer geht deshalb ab 20 Minuten. Liegt eine Weckzeit weniger als 20 Minuten entfernt, gilt sie '
+          'Ein Timer beginnt deshalb bei 20 Minuten. Liegt eine Weckzeit weniger als 20 Minuten entfernt, gilt sie '
           'für morgen – die App zeigt dann „morgen“ an.'
     ),
     (
@@ -1797,7 +2165,21 @@ class InfoPage extends StatelessWidget {
       'So weckt dich das Licht',
       'Der Sonnenaufgang beginnt 19 Minuten vor deiner Weckzeit: Die LEDs werden 10 Minuten lang langsam '
           'heller und bleiben dann auf voller Helligkeit. Eine Minute nach deiner Weckzeit gehen sie aus.\n\n'
-          'Stell deinen Ton-Wecker einfach auf deine Weckzeit.'
+          'Für einen Ton-Wecker schalte beim Stellen „Handywecker mitstellen“ ein.'
+    ),
+    (
+      Icons.bookmark_border,
+      'Zeiten merken',
+      'Beim Stellen merkt sich „+ Merken“ die gewählte Zeit – bis zu fünf Weckzeiten und fünf Timer je Maske. '
+          'Ein Tipp übernimmt die Zeit ins Rad, gedrückt halten entfernt sie.'
+    ),
+    (
+      Icons.notifications_active_outlined,
+      'Handywecker mitstellen',
+      'Ist der Schalter beim Stellen an, stellt die App zusätzlich einen Wecker auf deinem Handy – genau zu '
+          'deiner Weckzeit bzw. zum Ende des Timers.\n\niPhone (ab iOS 26): Der Wecker klingelt auch im '
+          'Lautlos-Modus und wird beim Ändern oder Löschen des Lichtweckers mit angepasst.\n\nAndroid: Der Wecker '
+          'landet in deiner Uhr-App. Einen alten Wecker musst du dort selbst löschen – die App erinnert dich daran.'
     ),
     (
       Icons.touch_app_outlined,
