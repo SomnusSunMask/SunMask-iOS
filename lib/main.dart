@@ -744,6 +744,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     alarms.remove(id);
     await AlarmInfo.clear(id);
     StatusNotice.cancel(id);
+    await PhoneAlarm.cancel(id);
     await _saveKnownDevices();
     if (!mounted) return;
     setState(() => pageIndex = 0);
@@ -956,6 +957,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         AlarmInfo.clear(id);
         StatusNotice.cancel(id);
         setState(() => alarms[id] = const AlarmInfo());
+        // An der Maske beendet (z. B. Doppelklick während des Lichts): Handywecker ebenfalls entfernen,
+        // sonst klingelt er noch, obwohl der Wecker abgebrochen wurde.
+        PhoneAlarm.cancel(id).then((note) {
+          if (mounted && note.isNotEmpty) _snack('Wecker an der Maske beendet$note');
+        });
       }
     }
   }
