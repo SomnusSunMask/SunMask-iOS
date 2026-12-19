@@ -1,0 +1,2 @@
+// Versionsnummer und Build-Nummer wie die App (aus pubspec.yaml über Flutter)
+#include? "../Flutter/Generated.xcconfig"
