@@ -381,9 +381,9 @@ class PhoneAlarm {
 }
 
 // ============================================================
-// Mitteilung "Lichtwecker gestellt" (Android): beim Herunterwischen sieht man den
-// aktiven Wecker bzw. Timer der Maske – mit oder ohne Handywecker.
-// (iPhone: Live-Aktivität folgt als eigener Schritt.)
+// Anzeige "Lichtwecker gestellt" außerhalb der App – mit oder ohne Handywecker:
+// Android: laufende Mitteilung beim Herunterwischen.
+// iPhone (ab iOS 16.2): Live-Aktivität auf Sperrbildschirm und in der Dynamic Island.
 // ============================================================
 
 class StatusNotice {
@@ -397,7 +397,6 @@ class StatusNotice {
   }
 
   static Future<void> show(String maskId, String maskName, AlarmInfo info) async {
-    if (!Platform.isAndroid) return;
     final at = info.hasWake ? info.wakeAt : info.timerEnd;
     if (at == null || !at.isAfter(DateTime.now())) return cancel(maskId);
     final phone = await PhoneAlarm.isSetFor(maskId, at);
@@ -421,7 +420,6 @@ class StatusNotice {
   }
 
   static Future<void> cancel(String maskId) async {
-    if (!Platform.isAndroid) return;
     try {
       await _alarmChannel.invokeMethod('cancelStatus', {'id': _noticeId(maskId)});
     } catch (_) {}
@@ -2303,8 +2301,8 @@ class InfoPage extends StatelessWidget {
       Icons.visibility_outlined,
       'Weckzeit ohne Verbindung sehen',
       'Die zuletzt gespeicherte Weckzeit bzw. der Timer bleibt auf der Startseite sichtbar, auch ohne Verbindung. '
-          'Auf Android zeigt zusätzlich eine Mitteilung den gestellten Wecker bzw. Timer – mit Handywecker oder '
-          'lautlos. '
+          'Außerhalb der App siehst du den gestellten Wecker bzw. Timer auf dem Sperrbildschirm (iPhone ab iOS 16.2) '
+          'bzw. beim Herunterwischen (Android) – mit Handywecker oder lautlos. '
           'Zum Ändern oder Löschen muss die Maske verbunden sein.'
     ),
     (

@@ -1,5 +1,8 @@
 import Flutter
 import UIKit
+#if canImport(ActivityKit)
+import ActivityKit
+#endif
 #if canImport(AlarmKit)
 import AlarmKit
 import SwiftUI
@@ -25,6 +28,17 @@ import SwiftUI
 
 enum PhoneAlarm {
   static func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    // Anzeige auf dem Sperrbildschirm (Live-Aktivität, ab iOS 16.2)
+    if call.method == "showStatus" || call.method == "cancelStatus" {
+      #if canImport(ActivityKit)
+      if #available(iOS 16.2, *) {
+        LiveStatus.handle(call, result: result)
+        return
+      }
+      #endif
+      result(false)
+      return
+    }
     #if canImport(AlarmKit)
     if #available(iOS 26.0, *) {
       PhoneAlarmKit.handle(call, result: result)
@@ -111,6 +125,60 @@ enum PhoneAlarmKit {
         return try await AlarmManager.shared.requestAuthorization() == .authorized
       } catch {
         return false
+      }
+    }
+  }
+}
+#endif
+
+#if canImport(ActivityKit)
+/// Live-Aktivität: gestellter Lichtwecker bzw. Timer auf Sperrbildschirm und Dynamic Island.
+@available(iOS 16.2, *)
+enum LiveStatus {
+  static func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    let args = call.arguments as? [String: Any] ?? [:]
+    let key = "\((args["id"] as? NSNumber)?.intValue ?? 0)"
+    let running = Activity<SomnusAlarmAttributes>.activities.filter { $0.attributes.maskId == key }
+
+    if call.method == "cancelStatus" {
+      Task {
+        for a in running { await a.end(nil, dismissalPolicy: .immediate) }
+        result(true)
+      }
+      return
+    }
+
+    guard ActivityAuthorizationInfo().areActivitiesEnabled else {
+      result(false)
+      return
+    }
+    let millis = (args["when"] as? NSNumber)?.doubleValue ?? 0
+    let end = Date(timeIntervalSince1970: millis / 1000.0)
+    let state = SomnusAlarmAttributes.ContentState(
+      isTimer: (args["countdown"] as? Bool) ?? false,
+      end: end,
+      title: (args["title"] as? String) ?? "Lichtwecker",
+      subtitle: (args["text"] as? String) ?? "")
+    let content = ActivityContent(state: state, staleDate: end.addingTimeInterval(60))
+    let name = (args["sub"] as? String) ?? "Schlafmaske"
+
+    Task {
+      // Gleiche Maske und gleicher Name: aktualisieren; sonst neu starten.
+      if let a = running.first, a.attributes.maskName == name {
+        await a.update(content)
+        for other in running.dropFirst() { await other.end(nil, dismissalPolicy: .immediate) }
+        result(true)
+        return
+      }
+      for a in running { await a.end(nil, dismissalPolicy: .immediate) }
+      do {
+        _ = try Activity.request(
+          attributes: SomnusAlarmAttributes(maskName: name, maskId: key),
+          content: content,
+          pushType: nil)
+        result(true)
+      } catch {
+        result(false)
       }
     }
   }
