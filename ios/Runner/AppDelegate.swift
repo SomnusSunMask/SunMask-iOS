@@ -1,8 +1,6 @@
 import Flutter
 import UIKit
-#if canImport(ActivityKit)
-import ActivityKit
-#endif
+import UserNotifications
 #if canImport(AlarmKit)
 import AlarmKit
 import SwiftUI
@@ -15,6 +13,8 @@ import SwiftUI
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
     GeneratedPluginRegistrant.register(with: self)
+    // Damit die stille Mitteilung auch bei geöffneter App in der Mitteilungszentrale landet
+    UNUserNotificationCenter.current().delegate = self
     // Handywecker: Kanal "somnus/alarm" (ab iOS 26 über AlarmKit)
     if let registrar = self.registrar(forPlugin: "SomnusPhoneAlarm") {
       let channel = FlutterMethodChannel(name: "somnus/alarm", binaryMessenger: registrar.messenger())
@@ -24,19 +24,30 @@ import SwiftUI
     }
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
+
+  // Eigene Status-Mitteilung bei geöffneter App: nur in die Liste, kein Banner, kein Ton.
+  override func userNotificationCenter(
+    _ center: UNUserNotificationCenter,
+    willPresent notification: UNNotification,
+    withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+  ) {
+    if notification.request.identifier.hasPrefix(StatusNotice.prefix) {
+      if #available(iOS 14.0, *) {
+        completionHandler([.list])
+      } else {
+        completionHandler([])
+      }
+      return
+    }
+    super.userNotificationCenter(center, willPresent: notification, withCompletionHandler: completionHandler)
+  }
 }
 
 enum PhoneAlarm {
   static func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
-    // Anzeige auf dem Sperrbildschirm (Live-Aktivität, ab iOS 16.2)
+    // Stille Mitteilung mit dem gestellten Lichtwecker
     if call.method == "showStatus" || call.method == "cancelStatus" {
-      #if canImport(ActivityKit)
-      if #available(iOS 16.2, *) {
-        LiveStatus.handle(call, result: result)
-        return
-      }
-      #endif
-      result(false)
+      StatusNotice.handle(call, result: result)
       return
     }
     #if canImport(AlarmKit)
@@ -131,56 +142,54 @@ enum PhoneAlarmKit {
 }
 #endif
 
-#if canImport(ActivityKit)
-/// Live-Aktivität: gestellter Lichtwecker bzw. Timer auf Sperrbildschirm und Dynamic Island.
-@available(iOS 16.2, *)
-enum LiveStatus {
+/// Stille Mitteilung "Lichtwecker 06:30 · Lautlos – nur Licht": ohne Ton und Banner, bleibt in der
+/// Mitteilungszentrale und auf dem Sperrbildschirm, bis die App sie ersetzt oder entfernt.
+enum StatusNotice {
+  static let prefix = "somnus.status."
+
   static func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     let args = call.arguments as? [String: Any] ?? [:]
-    let key = "\((args["id"] as? NSNumber)?.intValue ?? 0)"
-    let running = Activity<SomnusAlarmAttributes>.activities.filter { $0.attributes.maskId == key }
+    let id = prefix + "\((args["id"] as? NSNumber)?.intValue ?? 0)"
+    let center = UNUserNotificationCenter.current()
 
     if call.method == "cancelStatus" {
-      Task {
-        for a in running { await a.end(nil, dismissalPolicy: .immediate) }
-        result(true)
-      }
+      center.removeDeliveredNotifications(withIdentifiers: [id])
+      center.removePendingNotificationRequests(withIdentifiers: [id])
+      result(true)
       return
     }
 
-    guard ActivityAuthorizationInfo().areActivitiesEnabled else {
-      result(false)
-      return
-    }
-    let millis = (args["when"] as? NSNumber)?.doubleValue ?? 0
-    let end = Date(timeIntervalSince1970: millis / 1000.0)
-    let state = SomnusAlarmAttributes.ContentState(
-      isTimer: (args["countdown"] as? Bool) ?? false,
-      end: end,
-      title: (args["title"] as? String) ?? "Lichtwecker",
-      subtitle: (args["text"] as? String) ?? "")
-    let content = ActivityContent(state: state, staleDate: end.addingTimeInterval(60))
-    let name = (args["sub"] as? String) ?? "Schlafmaske"
+    let title = (args["title"] as? String) ?? "Lichtwecker"
+    let body = (args["text"] as? String) ?? ""
+    let sub = (args["sub"] as? String) ?? ""
 
-    Task {
-      // Gleiche Maske und gleicher Name: aktualisieren; sonst neu starten.
-      if let a = running.first, a.attributes.maskName == name {
-        await a.update(content)
-        for other in running.dropFirst() { await other.end(nil, dismissalPolicy: .immediate) }
-        result(true)
+    center.requestAuthorization(options: [.alert]) { granted, _ in
+      guard granted else {
+        DispatchQueue.main.async { result(false) }
         return
       }
-      for a in running { await a.end(nil, dismissalPolicy: .immediate) }
-      do {
-        _ = try Activity.request(
-          attributes: SomnusAlarmAttributes(maskName: name, maskId: key),
-          content: content,
-          pushType: nil)
-        result(true)
-      } catch {
-        result(false)
+      center.getDeliveredNotifications { delivered in
+        // Gleicher Inhalt schon da (z. B. beim App-Start): nicht erneut zustellen
+        if delivered.contains(where: {
+          $0.request.identifier == id && $0.request.content.title == title && $0.request.content.body == body
+        }) {
+          DispatchQueue.main.async { result(true) }
+          return
+        }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.subtitle = sub
+        content.body = body
+        content.sound = nil
+        content.threadIdentifier = "somnus.status"
+        if #available(iOS 15.0, *) {
+          content.interruptionLevel = .passive
+        }
+        center.removeDeliveredNotifications(withIdentifiers: [id])
+        center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) { error in
+          DispatchQueue.main.async { result(error == nil) }
+        }
       }
     }
   }
 }
-#endif

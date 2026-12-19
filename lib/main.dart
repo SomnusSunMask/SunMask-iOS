@@ -382,8 +382,9 @@ class PhoneAlarm {
 
 // ============================================================
 // Anzeige "Lichtwecker gestellt" außerhalb der App – mit oder ohne Handywecker:
-// Android: laufende Mitteilung beim Herunterwischen.
-// iPhone (ab iOS 16.2): Live-Aktivität auf Sperrbildschirm und in der Dynamic Island.
+// Android: laufende Mitteilung beim Herunterwischen (mit Countdown beim Timer).
+// iPhone: stille Mitteilung (kein Ton, kein Banner) in Mitteilungszentrale und Sperrbildschirm.
+// Bewusst keine Live-Aktivität: die verschwindet nach 8 h (Entscheidung Nutzer).
 // ============================================================
 
 class StatusNotice {
@@ -400,10 +401,9 @@ class StatusNotice {
     final at = info.hasWake ? info.wakeAt : info.timerEnd;
     if (at == null || !at.isAfter(DateTime.now())) return cancel(maskId);
     final phone = await PhoneAlarm.isSetFor(maskId, at);
-    final now = DateTime.now();
     final hm = '${_two(at.hour)}:${_two(at.minute)}';
-    final day = isSameDay(at, now) ? '' : 'morgen ';
-    final title = info.hasWake ? 'Lichtwecker $day$hm' : 'Timer · wach ${day}um $hm';
+    // Ohne "morgen": die Mitteilung bleibt über Mitternacht stehen und wäre dann falsch.
+    final title = info.hasWake ? 'Lichtwecker $hm' : 'Timer · wach um $hm';
     final text = phone ? 'Mit Handywecker' : 'Lautlos – nur Licht';
     try {
       await _alarmChannel.invokeMethod('showStatus', {
@@ -2301,8 +2301,8 @@ class InfoPage extends StatelessWidget {
       Icons.visibility_outlined,
       'Weckzeit ohne Verbindung sehen',
       'Die zuletzt gespeicherte Weckzeit bzw. der Timer bleibt auf der Startseite sichtbar, auch ohne Verbindung. '
-          'Außerhalb der App siehst du den gestellten Wecker bzw. Timer auf dem Sperrbildschirm (iPhone ab iOS 16.2) '
-          'bzw. beim Herunterwischen (Android) – mit Handywecker oder lautlos. '
+          'Außerhalb der App zeigt eine stille Mitteilung den gestellten Wecker bzw. Timer – mit Handywecker oder '
+          'lautlos. Sie verschwindet, wenn du den Wecker änderst oder löschst. '
           'Zum Ändern oder Löschen muss die Maske verbunden sein.'
     ),
     (
