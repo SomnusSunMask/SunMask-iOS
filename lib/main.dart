@@ -462,6 +462,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   DateTime? connectedAt;
   String? connectingId;
   bool userDisconnect = false;
+  // Kopplung (Firmware ab v11): Verbindung klappt, aber danach lehnt die Maske ab
+  int failedAfterConnect = 0;
+  bool pairingHintShown = false;
 
   // Anzeige
   final Map<String, AlarmInfo> alarms = {};
@@ -820,9 +823,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final id = device.remoteId.str;
     setState(() => connectingId = id);
     rescanTimer?.cancel();
+    var linked = false;
     try {
       await FlutterBluePlus.stopScan();
       await device.connect(timeout: const Duration(seconds: 6));
+      linked = true;
       final services = await device.discoverServices();
 
       BluetoothCharacteristic? a, t, b, st, nm, ver;
@@ -872,6 +877,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         if (info != null && info.hasWake) mode = 0;
       });
       if (pageController.hasClients) pageController.jumpToPage(pageIndex);
+      failedAfterConnect = 0;
+      pairingHintShown = false;
       await _readBattery();
       _startPolling();
     } catch (e) {
@@ -881,8 +888,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       } catch (_) {}
       found.remove(id);
       scanPausedUntil = DateTime.now().add(kReconnectPause);
+      // Verbunden, aber gleich wieder getrennt: Die Maske nimmt dieses Handy nicht an
+      // (nicht gekoppelt oder alte Kopplung nach dem Löschen an der Maske).
+      if (linked) failedAfterConnect++;
+      final showHint = failedAfterConnect >= 2 && !pairingHintShown;
+      if (showHint) {
+        pairingHintShown = true;
+        scanPausedUntil = DateTime.now().add(const Duration(seconds: 20));
+      }
       if (!mounted) return;
       setState(() => connectingId = null);
+      if (showHint) _showPairingHint();
       _startScanLoop();
     }
   }
@@ -970,6 +986,26 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (value.isEmpty) return;
     final p = int.tryParse(utf8.decode(value).trim());
     if (p != null && mounted) setState(() => battery = p);
+  }
+
+  void _showPairingHint() {
+    final iphone = Platform.isIOS;
+    showDialog(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Maske nimmt dieses Handy nicht an'),
+        content: SingleChildScrollView(
+          child: Text(
+            'Die Maske verbindet sich nur mit gekoppelten Handys.\n\n'
+            'Neues Handy: Maske einschalten (zweimal schnell aufs Logo), Logo loslassen und dann '
+            '5 Sekunden gedrückt halten, bis die Maske langsam blinkt. Danach „Koppeln“ bestätigen.\n\n'
+            'Wurden an der Maske alle Kopplungen gelöscht? Dann zuerst die alte Kopplung am Handy entfernen: '
+            '${iphone ? 'Einstellungen › Bluetooth › „Schlafmaske“ › ⓘ › „Dieses Gerät ignorieren“.' : 'Einstellungen › Bluetooth › „Schlafmaske“ › Entkoppeln.'}',
+          ),
+        ),
+        actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('OK'))],
+      ),
+    );
   }
 
   void _onDisconnected() {
@@ -2275,6 +2311,17 @@ class InfoPage extends StatelessWidget {
           'heller und leuchten dann 10 Minuten voll. Zu deiner Weckzeit wird das Licht innerhalb von etwa '
           '20 Sekunden dunkler und geht aus.\n\n'
           'Für einen Ton-Wecker schalte beim Stellen „Handywecker mitstellen“ ein.'
+    ),
+    (
+      Icons.link,
+      'Weiteres Handy koppeln',
+      'Die Maske verbindet sich nur mit gekoppelten Handys. Das erste Handy koppelt direkt – einfach „Koppeln“ '
+          'bestätigen, die Maske blitzt zweimal.\n\nWeiteres Handy: Maske einschalten (zweimal schnell aufs Logo), '
+          'Logo loslassen und dann 5 Sekunden gedrückt halten, bis die Maske langsam blinkt. Jetzt mit dem neuen '
+          'Handy die App öffnen und „Koppeln“ bestätigen.\n\nAlle Kopplungen löschen (z. B. bei Weitergabe der Maske): '
+          'Maske einschalten, Logo loslassen, dann 15 Sekunden halten, bis die Maske schnell blinkt. Danach am Handy '
+          'die alte Kopplung entfernen – iPhone: Einstellungen › Bluetooth › „Schlafmaske“ › ⓘ › „Dieses Gerät '
+          'ignorieren“; Android: Einstellungen › Bluetooth › „Schlafmaske“ › Entkoppeln.'
     ),
     (
       Icons.bookmark_border,
