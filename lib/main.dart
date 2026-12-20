@@ -987,7 +987,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (info != null && !info.isEmpty) {
         AlarmInfo.clear(id);
         StatusNotice.cancel(id);
-        setState(() => alarms[id] = const AlarmInfo());
+        setState(() => alarms[id] = AlarmInfo());
         // An der Maske beendet (z. B. Doppelklick während des Lichts): Handywecker ebenfalls entfernen,
         // sonst klingelt er noch, obwohl der Wecker abgebrochen wurde.
         PhoneAlarm.cancel(id).then((note) {
@@ -1138,7 +1138,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       await timerChar?.write(utf8.encode('CLEAR'));
       await AlarmInfo.clear(id);
       if (!mounted) return;
-      setState(() => alarms[id] = const AlarmInfo());
+      setState(() => alarms[id] = AlarmInfo());
       final phone = await PhoneAlarm.cancel(id);
       StatusNotice.cancel(id);
       _snack(L('Lichtwecker gelöscht$phone', 'Light alarm deleted$phone'));
