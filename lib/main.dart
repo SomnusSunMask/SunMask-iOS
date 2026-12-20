@@ -429,6 +429,9 @@ class StatusNotice {
         'when': at.millisecondsSinceEpoch,
         'countdown': info.hasTimer,
         'empty': L('Kein Lichtwecker', 'No light alarm'),
+        // Kurztexte für das Widget auf dem Sperrbildschirm (wenig Platz)
+        'short': L('Wach $hm', 'Awake $hm'),
+        'modeShort': phone ? L('Mit Handywecker', 'Phone alarm') : L('Lautlos', 'Silent'),
       });
     } catch (e) {
       debugPrint('Mitteilung fehlgeschlagen: $e');

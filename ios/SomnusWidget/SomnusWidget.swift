@@ -13,6 +13,8 @@ struct AlarmEntry: TimelineEntry {
   let mask: String
   let end: Date?
   let isTimer: Bool
+  var short: String = ""      // "Wach 15:27" – für den Sperrbildschirm
+  var modeShort: String = ""  // "Lautlos" / "Mit Handywecker"
 }
 
 struct StoredAlarm {
@@ -21,6 +23,8 @@ struct StoredAlarm {
   let mask: String
   let end: Date
   let isTimer: Bool
+  let short: String
+  let modeShort: String
 }
 
 enum Store {
@@ -35,7 +39,9 @@ enum Store {
         text: v["text"] as? String ?? "",
         mask: v["mask"] as? String ?? "",
         end: Date(timeIntervalSince1970: e),
-        isTimer: v["timer"] as? Bool ?? false)
+        isTimer: v["timer"] as? Bool ?? false,
+        short: v["short"] as? String ?? t,
+        modeShort: v["modeShort"] as? String ?? (v["text"] as? String ?? ""))
     }
     return (list.sorted { $0.end < $1.end }, empty)
   }
@@ -64,7 +70,9 @@ struct Provider: TimelineProvider {
     var result: [AlarmEntry] = []
     var start = now
     for (i, a) in upcoming.enumerated() {
-      result.append(AlarmEntry(date: start, title: a.title, text: a.text, mask: a.mask, end: a.end, isTimer: a.isTimer))
+      result.append(AlarmEntry(date: start, title: a.title, text: a.text, mask: a.mask, end: a.end, isTimer: a.isTimer,
+                               short: a.short.isEmpty ? a.title : a.short,
+                               modeShort: a.modeShort.isEmpty ? a.text : a.modeShort))
       start = a.end.addingTimeInterval(60)
       if i == upcoming.count - 1 {
         result.append(AlarmEntry(date: start, title: nil, text: empty, mask: "", end: nil, isTimer: false))
@@ -86,7 +94,8 @@ struct SomnusWidgetView: View {
   var body: some View {
     switch family {
     case .accessoryInline:
-      Label(entry.title.map { "\($0) · \(entry.text)" } ?? entry.text, systemImage: icon)
+      // Über der Uhr steht schon das Datum – nur das Nötigste
+      Label(entry.title == nil ? entry.text : entry.short, systemImage: icon)
     case .accessoryCircular:
       VStack(spacing: 1) {
         Image(systemName: icon).font(.system(size: 14))
@@ -100,11 +109,14 @@ struct SomnusWidgetView: View {
       }
     case .accessoryRectangular:
       VStack(alignment: .leading, spacing: 1) {
-        Label(entry.title ?? entry.text, systemImage: icon).font(.headline)
+        Label(entry.title == nil ? entry.text : entry.short, systemImage: icon)
+          .font(.headline)
+          .lineLimit(1)
+          .minimumScaleFactor(0.75)
         if entry.title != nil {
-          Text(entry.text).font(.caption)
+          Text(entry.modeShort).font(.caption).lineLimit(1).minimumScaleFactor(0.75)
           if entry.isTimer, let end = entry.end {
-            Text(end, style: .timer).font(.caption.monospacedDigit())
+            Text(end, style: .timer).font(.caption.monospacedDigit()).lineLimit(1)
           }
         }
       }

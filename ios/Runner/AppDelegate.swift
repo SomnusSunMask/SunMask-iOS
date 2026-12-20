@@ -213,6 +213,8 @@ enum WidgetData {
         "mask": (a["sub"] as? String) ?? "",
         "end": ((a["when"] as? NSNumber)?.doubleValue ?? 0) / 1000.0,
         "timer": (a["countdown"] as? Bool) ?? false,
+        "short": (a["short"] as? String) ?? "",
+        "modeShort": (a["modeShort"] as? String) ?? "",
       ]
     } else {
       all.removeValue(forKey: id)
