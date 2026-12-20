@@ -1,6 +1,7 @@
 import Flutter
 import UIKit
 import UserNotifications
+import WidgetKit
 #if canImport(AlarmKit)
 import AlarmKit
 import SwiftUI
@@ -153,6 +154,9 @@ enum StatusNotice {
     let id = prefix + "\((args["id"] as? NSNumber)?.intValue ?? 0)"
     let center = UNUserNotificationCenter.current()
 
+    // Widget (Sperr-/Home-Bildschirm) bekommt dieselben Daten – unabhängig von der Mitteilungs-Erlaubnis
+    WidgetData.save(id: id, args: call.method == "showStatus" ? args : nil, empty: args["empty"] as? String)
+
     if call.method == "cancelStatus" {
       center.removeDeliveredNotifications(withIdentifiers: [id])
       center.removePendingNotificationRequests(withIdentifiers: [id])
@@ -191,6 +195,32 @@ enum StatusNotice {
           DispatchQueue.main.async { result(error == nil) }
         }
       }
+    }
+  }
+}
+
+/// Daten für das Widget in der gemeinsamen App Group (group.com.somnus.sunmask).
+enum WidgetData {
+  static let suite = "group.com.somnus.sunmask"
+
+  static func save(id: String, args: [String: Any]?, empty: String?) {
+    guard let d = UserDefaults(suiteName: suite) else { return }
+    var all = d.dictionary(forKey: "alarms") as? [String: [String: Any]] ?? [:]
+    if let a = args {
+      all[id] = [
+        "title": (a["title"] as? String) ?? "",
+        "text": (a["text"] as? String) ?? "",
+        "mask": (a["sub"] as? String) ?? "",
+        "end": ((a["when"] as? NSNumber)?.doubleValue ?? 0) / 1000.0,
+        "timer": (a["countdown"] as? Bool) ?? false,
+      ]
+    } else {
+      all.removeValue(forKey: id)
+    }
+    d.set(all, forKey: "alarms")
+    if let e = empty { d.set(e, forKey: "emptyText") }
+    if #available(iOS 14.0, *) {
+      WidgetCenter.shared.reloadAllTimelines()
     }
   }
 }

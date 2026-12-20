@@ -428,6 +428,7 @@ class StatusNotice {
         'sub': maskName,
         'when': at.millisecondsSinceEpoch,
         'countdown': info.hasTimer,
+        'empty': L('Kein Lichtwecker', 'No light alarm'),
       });
     } catch (e) {
       debugPrint('Mitteilung fehlgeschlagen: $e');
@@ -436,7 +437,10 @@ class StatusNotice {
 
   static Future<void> cancel(String maskId) async {
     try {
-      await _alarmChannel.invokeMethod('cancelStatus', {'id': _noticeId(maskId)});
+      await _alarmChannel.invokeMethod('cancelStatus', {
+        'id': _noticeId(maskId),
+        'empty': L('Kein Lichtwecker', 'No light alarm'),
+      });
     } catch (_) {}
   }
 }
@@ -2399,7 +2403,9 @@ class InfoPage extends StatelessWidget {
       L('Die zuletzt gespeicherte Weckzeit bzw. der Timer bleibt auf der Startseite sichtbar, auch ohne Verbindung. '
           'Außerhalb der App zeigt eine stille Mitteilung den gestellten Wecker bzw. Timer – mit Handywecker oder '
           'lautlos. Sie verschwindet, wenn du den Wecker änderst oder löschst. '
-          'Zum Ändern oder Löschen muss die Maske verbunden sein.', 'The last saved wake time or timer stays visible on the home screen, even without a connection. Outside the app, a silent notification shows the alarm or timer you set – with phone alarm or silent. It disappears when you change or delete the alarm. To change or delete, the mask must be connected.')
+          'Zum Ändern oder Löschen muss die Maske verbunden sein.\n\n'
+          'iPhone: Dauerhaft siehst du den Wecker mit dem Somnus-Widget – Sperrbildschirm gedrückt halten › '
+          '„Anpassen“ › Widget hinzufügen › Somnus. Es geht auch auf dem Home-Bildschirm.', 'The last saved wake time or timer stays visible on the home screen, even without a connection. Outside the app, a silent notification shows the alarm or timer you set – with phone alarm or silent. It disappears when you change or delete the alarm. To change or delete, the mask must be connected.\n\niPhone: to see the alarm permanently, use the Somnus widget – press and hold the Lock Screen › “Customize” › add widget › Somnus. It also works on the Home Screen.')
     ),
     (
       Icons.layers_outlined,
