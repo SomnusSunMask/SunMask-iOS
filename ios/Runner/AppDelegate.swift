@@ -87,6 +87,7 @@ enum PhoneAlarmKit {
         return
       }
       let title = (args["title"] as? String) ?? "Somnus"
+      let stopText = (args["stop"] as? String) ?? "Stopp"
       let date = Date(timeIntervalSince1970: millis / 1000.0)
       Task { @MainActor in
         guard await authorize() else {
@@ -95,7 +96,7 @@ enum PhoneAlarmKit {
         }
         do {
           let id = UUID()
-          let stop = AlarmButton(text: "Stopp", textColor: .white, systemImageName: "stop.circle")
+          let stop = AlarmButton(text: LocalizedStringResource(stringLiteral: stopText), textColor: .white, systemImageName: "stop.circle")
           let alert = AlarmPresentation.Alert(
             title: LocalizedStringResource(stringLiteral: title),
             stopButton: stop,

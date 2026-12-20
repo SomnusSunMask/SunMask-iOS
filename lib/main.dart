@@ -75,22 +75,35 @@ const _alarmChannel = MethodChannel('somnus/alarm');
 /// Gespeicherte Wecker bzw. Timer je Maske
 const kMaxPresets = 5;
 
+/// Sprache der App: 'de' oder 'en' (Umschalter oben neben der Hilfe, gespeichert als 'appLang').
+/// Ohne gespeicherte Wahl: Deutsch, wenn das Handy auf Deutsch steht, sonst Englisch.
+String appLang = 'de';
+
+/// Text in der gewählten Sprache.
+String L(String de, String en) => appLang == 'en' ? en : de;
+
+Future<void> loadAppLanguage() async {
+  final p = await SharedPreferences.getInstance();
+  final saved = p.getString('appLang');
+  appLang = saved ?? (WidgetsBinding.instance.platformDispatcher.locale.languageCode == 'de' ? 'de' : 'en');
+}
+
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]).then((_) {
-    SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
+  loadAppLanguage().then((_) => SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]).then((_) {
+    SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle(
       statusBarColor: Colors.black,
       systemNavigationBarColor: Colors.black,
       systemNavigationBarIconBrightness: Brightness.light,
       statusBarIconBrightness: Brightness.light,
       statusBarBrightness: Brightness.dark,
     ));
-    runApp(const MyApp());
-  });
+    runApp(MyApp());
+  }));
 }
 
 class MyApp extends StatelessWidget {
-  const MyApp({super.key});
+  MyApp({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -100,18 +113,18 @@ class MyApp extends StatelessWidget {
       theme: ThemeData(
         brightness: Brightness.dark,
         scaffoldBackgroundColor: Colors.black,
-        colorScheme: const ColorScheme.dark(
+        colorScheme: ColorScheme.dark(
           primary: kBlaugrau,
           onPrimary: kOnAccent,
           surface: kCard,
           onSurface: Colors.white,
         ),
-        appBarTheme: const AppBarTheme(
+        appBarTheme: AppBarTheme(
           backgroundColor: Colors.black,
           foregroundColor: Colors.white,
           elevation: 0,
         ),
-        snackBarTheme: const SnackBarThemeData(
+        snackBarTheme: SnackBarThemeData(
           backgroundColor: Colors.white,
           contentTextStyle: TextStyle(color: Colors.black, fontSize: 15),
           behavior: SnackBarBehavior.floating,
@@ -119,16 +132,17 @@ class MyApp extends StatelessWidget {
         dialogTheme: DialogThemeData(
           backgroundColor: kCard,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          titleTextStyle: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w600),
-          contentTextStyle: const TextStyle(color: kTextSoft, fontSize: 15, height: 1.4),
+          titleTextStyle: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w600),
+          contentTextStyle: TextStyle(color: kTextSoft, fontSize: 15, height: 1.4),
         ),
         textButtonTheme: TextButtonThemeData(
           style: TextButton.styleFrom(foregroundColor: kBlaugrau),
         ),
       ),
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      supportedLocales: const [Locale('de', '')],
-      home: const HomePage(),
+      supportedLocales: [Locale('de', ''), Locale('en', '')],
+      locale: Locale(appLang, ''),
+      home: HomePage(),
     );
   }
 }
@@ -144,7 +158,7 @@ class AlarmInfo {
   final int? timerMinutes;
   final DateTime? timerStart;
 
-  const AlarmInfo({this.wakeTime, this.wakeAt, this.timerMinutes, this.timerStart});
+  AlarmInfo({this.wakeTime, this.wakeAt, this.timerMinutes, this.timerStart});
 
   bool get hasWake => wakeTime != null;
   bool get hasTimer => timerMinutes != null && timerStart != null;
@@ -242,7 +256,7 @@ DateTime nextWake(int hour, int minute, DateTime now) {
   // Verglichen werden volle Minuten (wie bei jedem Wecker): um 17:00 ist 17:20 noch heute möglich.
   final nowMinute = DateTime(now.year, now.month, now.day, now.hour, now.minute);
   var t = DateTime(now.year, now.month, now.day, hour, minute);
-  if (t.difference(nowMinute) < const Duration(minutes: kMinLeadMinutes)) {
+  if (t.difference(nowMinute) < Duration(minutes: kMinLeadMinutes)) {
     t = DateTime(now.year, now.month, now.day + 1, hour, minute);
   }
   return t;
@@ -309,29 +323,30 @@ class PhoneAlarm {
         await _cancelIos(p, maskId);
         final r = await _alarmChannel.invokeMapMethod<String, dynamic>('set', {
           'time': at.millisecondsSinceEpoch,
-          'title': isTimer ? 'Somnus · Timer abgelaufen' : 'Somnus · Zeit aufzustehen',
+          'title': isTimer ? L('Somnus · Timer abgelaufen', 'Somnus · Timer finished') : L('Somnus · Zeit aufzustehen', 'Somnus · Time to wake up'),
+          'stop': L('Stopp', 'Stop'),
         });
         if (r?['ok'] == true && r?['id'] is String) {
           await p.setString('phoneAlarmId_$maskId', r!['id'] as String);
           await p.setInt('phoneAlarmAt_$maskId', at.millisecondsSinceEpoch);
-          return ' · Handywecker gestellt';
+          return L(' · Handywecker gestellt', ' · Phone alarm set');
         }
-        if (r?['error'] == 'denied') return ' · Handywecker nicht erlaubt (Einstellungen › Somnus)';
-        return ' · Handywecker konnte nicht gestellt werden';
+        if (r?['error'] == 'denied') return L(' · Handywecker nicht erlaubt (Einstellungen › Somnus)', ' · Phone alarm not allowed (Settings › Somnus)');
+        return L(' · Handywecker konnte nicht gestellt werden', ' · Phone alarm could not be set');
       }
       // Android: Die Uhr-App übernimmt den Wecker. Löschen kann die App ihn dort nicht.
       final old = _pendingAndroid(p, maskId);
       final ok = isTimer
           ? await _alarmChannel.invokeMethod<bool>('setTimer', {'seconds': minutes * 60, 'message': 'Somnus'})
           : await _alarmChannel.invokeMethod<bool>('setAlarm', {'hour': at.hour, 'minute': at.minute, 'message': 'Somnus'});
-      if (ok != true) return ' · Handywecker konnte nicht gestellt werden';
+      if (ok != true) return L(' · Handywecker konnte nicht gestellt werden', ' · Phone alarm could not be set');
       await p.setString('phoneAlarmText_$maskId', text);
       await p.setInt('phoneAlarmAt_$maskId', at.millisecondsSinceEpoch);
-      if (old != null && (old != text || isTimer)) return ' · Handywecker gestellt – den alten ($old) bitte in der Uhr-App löschen';
-      return ' · Handywecker gestellt';
+      if (old != null && (old != text || isTimer)) return L(' · Handywecker gestellt – den alten ($old) bitte in der Uhr-App löschen', ' · Phone alarm set – please delete the old one ($old) in the Clock app');
+      return L(' · Handywecker gestellt', ' · Phone alarm set');
     } catch (e) {
       debugPrint('Handywecker fehlgeschlagen: $e');
-      return ' · Handywecker konnte nicht gestellt werden';
+      return L(' · Handywecker konnte nicht gestellt werden', ' · Phone alarm could not be set');
     }
   }
 
@@ -343,12 +358,12 @@ class PhoneAlarm {
       if (Platform.isIOS) {
         final had = p.getString('phoneAlarmId_$maskId') != null && _isFuture(p, maskId);
         await _cancelIos(p, maskId);
-        return had ? ' · Handywecker entfernt' : '';
+        return had ? L(' · Handywecker entfernt', ' · Phone alarm removed') : '';
       }
       final old = _pendingAndroid(p, maskId);
       await p.remove('phoneAlarmText_$maskId');
       await p.remove('phoneAlarmAt_$maskId');
-      return old != null ? ' · Handywecker ($old) bitte in der Uhr-App löschen' : '';
+      return old != null ? L(' · Handywecker ($old) bitte in der Uhr-App löschen', ' · Please delete the phone alarm ($old) in the Clock app') : '';
     } catch (_) {
       return '';
     }
@@ -403,8 +418,8 @@ class StatusNotice {
     final phone = await PhoneAlarm.isSetFor(maskId, at);
     final hm = '${_two(at.hour)}:${_two(at.minute)}';
     // Ohne "morgen": die Mitteilung bleibt über Mitternacht stehen und wäre dann falsch.
-    final title = info.hasWake ? 'Lichtwecker $hm' : 'Timer · wach um $hm';
-    final text = phone ? 'Mit Handywecker' : 'Lautlos – nur Licht';
+    final title = info.hasWake ? L('Lichtwecker $hm', 'Light alarm $hm') : L('Timer · wach um $hm', 'Timer · awake at $hm');
+    final text = phone ? L('Mit Handywecker', 'With phone alarm') : L('Lautlos – nur Licht', 'Silent – light only');
     try {
       await _alarmChannel.invokeMethod('showStatus', {
         'id': _noticeId(maskId),
@@ -431,7 +446,7 @@ class StatusNotice {
 // ============================================================
 
 class HomePage extends StatefulWidget {
-  const HomePage({super.key});
+  HomePage({super.key});
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -474,7 +489,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   int leadMinutes(String? id) => _isV9(id) ? kLeadMinutesV9 : kLeadMinutesOld;
   int bleWindowSeconds(String? id) => _isV9(id) ? kBleWindowSecondsV9 : kBleWindowSecondsOld;
   /// Wie lange das Licht nach der Weckzeit noch an ist (v9: 5 s + 20 s abdunkeln, bis v8: 1 min).
-  Duration lightAfterWake(String? id) => _isV9(id) ? const Duration(seconds: 25) : const Duration(minutes: 1);
+  Duration lightAfterWake(String? id) => _isV9(id) ? Duration(seconds: 25) : Duration(minutes: 1);
   int pageIndex = 0;
   int mode = 0; // 0 = Uhrzeit, 1 = Timer
   final PageController pageController = PageController();
@@ -497,7 +512,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     scanSub = FlutterBluePlus.scanResults.listen(_onScanResults);
-    ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+    ticker = Timer.periodic(Duration(seconds: 1), (_) {
       if (mounted) setState(() {});
     });
     _init();
@@ -632,7 +647,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       context: context,
       backgroundColor: Colors.transparent,
       builder: (c) => Container(
-        decoration: const BoxDecoration(color: kCard, borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+        decoration: BoxDecoration(color: kCard, borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
         padding: EdgeInsets.fromLTRB(12, 12, 12, 16 + MediaQuery.of(c).padding.bottom),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -642,26 +657,26 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               height: 5,
               decoration: BoxDecoration(color: kBorder, borderRadius: BorderRadius.circular(3)),
             ),
-            const SizedBox(height: 12),
+            SizedBox(height: 12),
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               child: Column(
                 children: [
                   Text(maskLabel(id),
-                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: Colors.white)),
-                  const SizedBox(height: 2),
-                  Text('(Firmware ${fw ?? 'unbekannt'})', style: const TextStyle(fontSize: 12, color: kTextDim)),
+                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: Colors.white)),
+                  SizedBox(height: 2),
+                  Text(L('(Firmware ${fw ?? 'unbekannt'})', '(Firmware ${fw == 'v7 oder älter' ? 'v7 or older' : (fw ?? 'unknown')})'), style: TextStyle(fontSize: 12, color: kTextDim)),
                 ],
               ),
             ),
             ListTile(
-              leading: const Icon(Icons.edit_outlined, color: kBlaugrau),
-              title: const Text('Umbenennen', style: TextStyle(color: Colors.white, fontSize: 16)),
+              leading: Icon(Icons.edit_outlined, color: kBlaugrau),
+              title: Text(L('Umbenennen', 'Rename'), style: TextStyle(color: Colors.white, fontSize: 16)),
               onTap: () => Navigator.pop(c, 'rename'),
             ),
             ListTile(
-              leading: const Icon(Icons.delete_outline, color: kBlaugrau),
-              title: const Text('Aus der App entfernen', style: TextStyle(color: Colors.white, fontSize: 16)),
+              leading: Icon(Icons.delete_outline, color: kBlaugrau),
+              title: Text(L('Aus der App entfernen', 'Remove from app'), style: TextStyle(color: Colors.white, fontSize: 16)),
               onTap: () => Navigator.pop(c, 'forget'),
             ),
           ],
@@ -678,25 +693,25 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final result = await showDialog<String>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('Maske umbenennen'),
+        title: Text(L('Maske umbenennen', 'Rename mask')),
         content: TextField(
           controller: ctrl,
           autofocus: true,
-          style: const TextStyle(color: Colors.white),
+          style: TextStyle(color: Colors.white),
           cursorColor: kBlaugrau,
           inputFormatters: [_Utf8LengthFormatter(kMaxNameBytes)],
-          decoration: const InputDecoration(
+          decoration: InputDecoration(
             hintText: kDeviceName,
             hintStyle: TextStyle(color: kTextDim),
-            helperText: 'Leer lassen für „Schlafmaske“',
+            helperText: L('Leer lassen für „Schlafmaske“', 'Leave empty for “Schlafmaske”'),
             helperStyle: TextStyle(color: kTextDim),
             enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: kBorder)),
             focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: kBlaugrau)),
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Abbrechen')),
-          TextButton(onPressed: () => Navigator.pop(c, ctrl.text.trim()), child: const Text('Speichern')),
+          TextButton(onPressed: () => Navigator.pop(c), child: Text(L('Abbrechen', 'Cancel'))),
+          TextButton(onPressed: () => Navigator.pop(c, ctrl.text.trim()), child: Text(L('Speichern', 'Save'))),
         ],
       ),
     );
@@ -711,7 +726,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (c != null) {
       try {
         await c.write(utf8.encode(result));
-        _snack('✓ Name in der Maske gespeichert');
+        _snack(L('✓ Name in der Maske gespeichert', '✓ Name saved in the mask'));
         return;
       } catch (e) {
         debugPrint('Name senden fehlgeschlagen: $e');
@@ -719,24 +734,24 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
     if (isThis && nameChar == null) {
       // Ältere Firmware ohne Namens-Kanal: Name nur in dieser App
-      _snack('✓ Name gespeichert (nur in dieser App)');
+      _snack(L('✓ Name gespeichert (nur in dieser App)', '✓ Name saved (this app only)'));
       return;
     }
     // Nicht verbunden: beim nächsten Verbinden an die Maske schicken
     final p = await SharedPreferences.getInstance();
     await p.setString('pendingName_$id', result);
-    _snack('✓ Name gespeichert – wird beim nächsten Verbinden an die Maske übertragen');
+    _snack(L('✓ Name gespeichert – wird beim nächsten Verbinden an die Maske übertragen', '✓ Name saved – it will be sent to the mask on the next connection'));
   }
 
   Future<void> _forgetMask(String id) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('Maske entfernen?'),
-        content: const Text('Die Maske wird aus der App entfernt. Du kannst sie jederzeit wieder verbinden.'),
+        title: Text(L('Maske entfernen?', 'Remove mask?')),
+        content: Text(L('Die Maske wird aus der App entfernt. Du kannst sie jederzeit wieder verbinden.', 'The mask will be removed from the app. You can connect it again at any time.')),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Abbrechen')),
-          TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Entfernen')),
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(L('Abbrechen', 'Cancel'))),
+          TextButton(onPressed: () => Navigator.pop(c, true), child: Text(L('Entfernen', 'Remove'))),
         ],
       ),
     );
@@ -772,14 +787,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (!FlutterBluePlus.isScanningNow) {
         // Bewusst ohne Namensfilter beim Scannen (der Name steht beim ESP32 nicht
         // immer im ersten Werbepaket) – gefiltert wird in _onScanResults.
-        await FlutterBluePlus.startScan(timeout: const Duration(seconds: 4));
+        await FlutterBluePlus.startScan(timeout: Duration(seconds: 4));
       }
     } catch (e) {
       debugPrint('Scan fehlgeschlagen: $e');
     }
     // Nach dem Scan erneut suchen, solange keine Maske verbunden ist.
     rescanTimer?.cancel();
-    rescanTimer = Timer(const Duration(seconds: 5), () {
+    rescanTimer = Timer(Duration(seconds: 5), () {
       if (connected == null && connectingId == null) _startScanLoop();
     });
   }
@@ -826,7 +841,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     var linked = false;
     try {
       await FlutterBluePlus.stopScan();
-      await device.connect(timeout: const Duration(seconds: 6));
+      await device.connect(timeout: Duration(seconds: 6));
       linked = true;
       final services = await device.discoverServices();
 
@@ -894,7 +909,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       final showHint = failedAfterConnect >= 2 && !pairingHintShown;
       if (showHint) {
         pairingHintShown = true;
-        scanPausedUntil = DateTime.now().add(const Duration(seconds: 20));
+        scanPausedUntil = DateTime.now().add(Duration(seconds: 20));
       }
       if (!mounted) return;
       setState(() => connectingId = null);
@@ -928,7 +943,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     pollTimer?.cancel();
     pollCount = 0;
     _pollOnce();
-    pollTimer = Timer.periodic(const Duration(seconds: 1), (_) => _pollOnce());
+    pollTimer = Timer.periodic(Duration(seconds: 1), (_) => _pollOnce());
   }
 
   Future<void> _pollOnce() async {
@@ -967,7 +982,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     // (z. B. Lichtsequenz per Taster abgebrochen), wird er hier gelöscht.
     // Kurz nach dem eigenen Senden wird nicht abgeglichen.
     final id = selectedId;
-    if (a == 0 && id != null && DateTime.now().difference(lastWrite) > const Duration(seconds: 3)) {
+    if (a == 0 && id != null && DateTime.now().difference(lastWrite) > Duration(seconds: 3)) {
       final info = alarms[id];
       if (info != null && !info.isEmpty) {
         AlarmInfo.clear(id);
@@ -976,7 +991,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         // An der Maske beendet (z. B. Doppelklick während des Lichts): Handywecker ebenfalls entfernen,
         // sonst klingelt er noch, obwohl der Wecker abgebrochen wurde.
         PhoneAlarm.cancel(id).then((note) {
-          if (mounted && note.isNotEmpty) _snack('Wecker an der Maske beendet$note');
+          if (mounted && note.isNotEmpty) _snack(L('Wecker an der Maske beendet$note', 'Alarm ended on the mask$note'));
         });
       }
     }
@@ -988,22 +1003,34 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (p != null && mounted) setState(() => battery = p);
   }
 
+  Future<void> _toggleLanguage() async {
+    HapticFeedback.selectionClick();
+    setState(() => appLang = appLang == 'en' ? 'de' : 'en');
+    final p = await SharedPreferences.getInstance();
+    await p.setString('appLang', appLang);
+    // Mitteilung (und Widget) in der neuen Sprache neu schreiben
+    for (final id in knownIds) {
+      final info = alarms[id];
+      if (info != null) StatusNotice.show(id, maskLabel(id), info);
+    }
+  }
+
   void _showPairingHint() {
     final iphone = Platform.isIOS;
     showDialog(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('Maske nimmt dieses Handy nicht an'),
+        title: Text(L('Maske nimmt dieses Handy nicht an', 'The mask does not accept this phone')),
         content: SingleChildScrollView(
           child: Text(
-            'Die Maske verbindet sich nur mit gekoppelten Handys.\n\n'
+            L('Die Maske verbindet sich nur mit gekoppelten Handys.\n\n'
             'Neues Handy: Maske einschalten (zweimal schnell aufs Logo), Logo loslassen und dann '
             '5 Sekunden gedrückt halten, bis die Maske langsam blinkt. Danach „Koppeln“ bestätigen.\n\n'
             'Wurden an der Maske alle Kopplungen gelöscht? Dann zuerst die alte Kopplung am Handy entfernen: '
-            '${iphone ? 'Einstellungen › Bluetooth › „Schlafmaske“ › ⓘ › „Dieses Gerät ignorieren“.' : 'Einstellungen › Bluetooth › „Schlafmaske“ › Entkoppeln.'}',
+            '${iphone ? 'Einstellungen › Bluetooth › „Schlafmaske“ › ⓘ › „Dieses Gerät ignorieren“.' : 'Einstellungen › Bluetooth › „Schlafmaske“ › Entkoppeln.'}', 'The mask only connects to paired phones.\n\nNew phone: switch on the mask (quickly press the logo twice), release the logo, then hold it for 5 seconds until the mask blinks slowly. Then confirm “Pair”.\n\nWere all pairings deleted on the mask? Then first remove the old pairing on the phone: ${iphone ? 'Settings › Bluetooth › “Schlafmaske” › ⓘ › “Forget This Device”.' : 'Settings › Bluetooth › “Schlafmaske” › Unpair.'}'),
           ),
         ),
-        actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('OK'))],
+        actions: [TextButton(onPressed: () => Navigator.pop(c), child: Text(L('OK', 'OK')))],
       ),
     );
   }
@@ -1029,7 +1056,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       connectedAt = null;
     });
     if (!byUser) {
-      _snack('Verbindung beendet. Zum Ändern zweimal schnell aufs Logo der Maske drücken.');
+      _snack(L('Verbindung beendet. Zum Ändern zweimal schnell aufs Logo der Maske drücken.', 'Connection ended. To make changes, quickly press the mask logo twice.'));
     }
     _startScanLoop();
   }
@@ -1047,7 +1074,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final id = selectedId;
     final c = alarmChar;
     if (id == null || c == null || connected == null) {
-      _snack('Nicht gespeichert – die Maske ist nicht mehr verbunden.');
+      _snack(L('Nicht gespeichert – die Maske ist nicht mehr verbunden.', 'Not saved – the mask is no longer connected.'));
       return;
     }
     try {
@@ -1061,12 +1088,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       setState(() => alarms[id] = info);
       final phone = await PhoneAlarm.afterLightAlarm(id, wakeAt, isTimer: false, minutes: 0);
       StatusNotice.show(id, maskLabel(id), info);
-      final day = isSameDay(wakeAt, now) ? '' : 'morgen ';
-      _snack('✓ Weckzeit $day${info.wakeTime} gespeichert$phone${_batteryNote()}');
+      final day = isSameDay(wakeAt, now) ? '' : L('morgen ', 'tomorrow ');
+      _snack(L('✓ Weckzeit $day${info.wakeTime} gespeichert$phone${_batteryNote()}', '✓ Wake time $day${info.wakeTime} saved$phone${_batteryNote()}'));
       _showUsageHintOnce();
     } catch (e) {
       debugPrint('Weckzeit senden fehlgeschlagen: $e');
-      _snack('Nicht gespeichert – bitte Maske neu starten und erneut versuchen.');
+      _snack(L('Nicht gespeichert – bitte Maske neu starten und erneut versuchen.', 'Not saved – please restart the mask and try again.'));
     }
   }
 
@@ -1074,11 +1101,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final id = selectedId;
     final c = timerChar;
     if (id == null || c == null || connected == null) {
-      _snack('Nicht gespeichert – die Maske ist nicht mehr verbunden.');
+      _snack(L('Nicht gespeichert – die Maske ist nicht mehr verbunden.', 'Not saved – the mask is no longer connected.'));
       return;
     }
     if (minutes < kMinLeadMinutes) {
-      _snack('Der Timer muss mindestens $kMinLeadMinutes Minuten lang sein.');
+      _snack(L('Der Timer muss mindestens $kMinLeadMinutes Minuten lang sein.', 'The timer must be at least $kMinLeadMinutes minutes long.'));
       return;
     }
     try {
@@ -1091,18 +1118,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       setState(() => alarms[id] = info);
       final phone = await PhoneAlarm.afterLightAlarm(id, info.timerEnd!, isTimer: true, minutes: minutes);
       StatusNotice.show(id, maskLabel(id), info);
-      _snack('✓ Timer ${formatHm(minutes)} gestartet$phone${_batteryNote()}');
+      _snack(L('✓ Timer ${formatHm(minutes)} gestartet$phone${_batteryNote()}', '✓ Timer ${formatHm(minutes)} started$phone${_batteryNote()}'));
       _showUsageHintOnce();
     } catch (e) {
       debugPrint('Timer senden fehlgeschlagen: $e');
-      _snack('Nicht gespeichert – bitte Maske neu starten und erneut versuchen.');
+      _snack(L('Nicht gespeichert – bitte Maske neu starten und erneut versuchen.', 'Not saved – please restart the mask and try again.'));
     }
   }
 
   Future<void> _clear() async {
     final id = selectedId;
     if (id == null || connected == null) {
-      _snack('Nicht gelöscht – die Maske ist nicht mehr verbunden.');
+      _snack(L('Nicht gelöscht – die Maske ist nicht mehr verbunden.', 'Not deleted – the mask is no longer connected.'));
       return;
     }
     try {
@@ -1114,10 +1141,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       setState(() => alarms[id] = const AlarmInfo());
       final phone = await PhoneAlarm.cancel(id);
       StatusNotice.cancel(id);
-      _snack('Lichtwecker gelöscht$phone');
+      _snack(L('Lichtwecker gelöscht$phone', 'Light alarm deleted$phone'));
     } catch (e) {
       debugPrint('Löschen fehlgeschlagen: $e');
-      _snack('Nicht gelöscht – bitte Maske neu starten und erneut versuchen.');
+      _snack(L('Nicht gelöscht – bitte Maske neu starten und erneut versuchen.', 'Not deleted – please restart the mask and try again.'));
     }
   }
 
@@ -1125,7 +1152,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   bool get batteryLow => connected != null && battery != null && battery! < kLowBattery && !charging;
 
-  String _batteryNote() => batteryLow ? ' · Akku $battery % – bitte vor der Nacht laden' : '';
+  String _batteryNote() => batteryLow ? L(' · Akku $battery % – bitte vor der Nacht laden', ' · Battery $battery % – please charge before tonight') : '';
 
   void _snack(String text) {
     if (!mounted) return;
@@ -1139,7 +1166,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Future<void> _openPicker() async {
     final id = selectedId;
     if (id == null) return;
-    final info = alarms[id] ?? const AlarmInfo();
+    final info = alarms[id] ?? AlarmInfo();
     final phone = await PhoneAlarm.supported();
     if (!mounted) return;
     if (mode == 0) {
@@ -1191,15 +1218,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     showDialog(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('Willkommen bei Somnus'),
-        content: const Text(
-          '1. Nimm die Maske auf Höhe des Logos zwischen Daumen und Zeigefinger und drück zweimal schnell '
+        title: Text(L('Willkommen bei Somnus', 'Welcome to Somnus')),
+        content: Text(
+          L('1. Nimm die Maske auf Höhe des Logos zwischen Daumen und Zeigefinger und drück zweimal schnell '
           'auf das Logo.\n\n'
           '2. Die App findet die Maske und verbindet sich automatisch.\n\n'
           '3. Danach hast du etwa 2 Minuten Zeit, um Weckzeit oder Timer einzustellen. Kurz bevor die Maske '
-          'Bluetooth abschaltet, zeigt die App einen Countdown.',
+          'Bluetooth abschaltet, zeigt die App einen Countdown.', '1. Hold the mask at the logo between thumb and index finger and quickly press the logo twice.\n\n2. The app finds the mask and connects automatically.\n\n3. You then have about 2 minutes to set a wake time or timer. Shortly before the mask turns off Bluetooth, the app shows a countdown.'),
         ),
-        actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('Verstanden'))],
+        actions: [TextButton(onPressed: () => Navigator.pop(c), child: Text(L('Verstanden', 'Got it')))],
       ),
     );
   }
@@ -1214,15 +1241,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     showDialog(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('So weckt dich die Maske'),
-        content: const Text(
-          'Die eingestellte Zeit ist die Uhrzeit, zu der du wach bist.\n\n'
+        title: Text(L('So weckt dich die Maske', 'How the mask wakes you')),
+        content: Text(
+          L('Die eingestellte Zeit ist die Uhrzeit, zu der du wach bist.\n\n'
           'Der Sonnenaufgang beginnt 20 Minuten vorher: Die LEDs werden 10 Minuten lang langsam '
           'heller und leuchten dann 10 Minuten voll. Zu deiner Weckzeit wird das Licht wieder dunkler und geht aus.\n\n'
           'Für einen Ton-Wecker schalte beim Stellen „Handywecker mitstellen“ ein – '
-          'oder stell deinen Wecker selbst auf deine Weckzeit.',
+          'oder stell deinen Wecker selbst auf deine Weckzeit.', 'The time you set is the time you\'re awake.\n\nThe sunrise starts 20 minutes earlier: the LEDs slowly get brighter for 10 minutes and then shine at full brightness for 10 minutes. At your wake time the light dims again and switches off.\n\nFor a sound alarm, turn on “Set phone alarm too” when setting – or set your own alarm to your wake time.'),
         ),
-        actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('Verstanden'))],
+        actions: [TextButton(onPressed: () => Navigator.pop(c), child: Text(L('Verstanden', 'Got it')))],
       ),
     );
   }
@@ -1249,7 +1276,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       adapter = await FlutterBluePlus.adapterState
           .where((s) => s != BluetoothAdapterState.unknown)
           .first
-          .timeout(const Duration(seconds: 3));
+          .timeout(Duration(seconds: 3));
     } catch (_) {
       adapter = FlutterBluePlus.adapterStateNow;
     }
@@ -1279,20 +1306,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       context: context,
       barrierDismissible: false,
       builder: (c) => AlertDialog(
-        title: const Text('Fast startklar'),
+        title: Text(L('Fast startklar', 'Almost ready')),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _RequirementRow(ok: btOn, label: 'Bluetooth', hint: 'Bluetooth einschalten'),
+            _RequirementRow(ok: btOn, label: 'Bluetooth', hint: L('Bluetooth einschalten', 'Turn on Bluetooth')),
             if (needsLocation) ...[
-              const SizedBox(height: 10),
-              _RequirementRow(ok: locServiceOn, label: 'Standort', hint: 'Standort einschalten'),
-              const SizedBox(height: 10),
+              SizedBox(height: 10),
+              _RequirementRow(ok: locServiceOn, label: L('Standort', 'Location'), hint: L('Standort einschalten', 'Turn on location')),
+              SizedBox(height: 10),
               _RequirementRow(
                 ok: locPermission,
-                label: 'Standortberechtigung',
-                hint: 'Somnus den Standortzugriff erlauben (nur für die Bluetooth-Suche)',
+                label: L('Standortberechtigung', 'Location permission'),
+                hint: L('Somnus den Standortzugriff erlauben (nur für die Bluetooth-Suche)', 'Allow Somnus to access your location (only for the Bluetooth search)'),
               ),
             ],
           ],
@@ -1310,10 +1337,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 if (!locServiceOn) await Geolocator.openLocationSettings();
                 if (!locPermission) await Geolocator.requestPermission();
               },
-              child: const Text('Beheben'),
+              child: Text(L('Beheben', 'Fix')),
             )
           else
-            TextButton(onPressed: () => Navigator.pop(c), child: const Text('OK')),
+            TextButton(onPressed: () => Navigator.pop(c), child: Text(L('OK', 'OK'))),
         ],
       ),
     );
@@ -1325,38 +1352,45 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final id = selectedId;
-    final info = alarms[id ?? ''] ?? const AlarmInfo();
+    final info = alarms[id ?? ''] ?? AlarmInfo();
     final isConnected = connected != null;
 
     return Scaffold(
       body: SafeArea(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+          padding: EdgeInsets.fromLTRB(20, 12, 20, 16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Row(
                 children: [
-                  const Expanded(
+                  Expanded(
                     child: Text('Somnus',
                         style: TextStyle(fontSize: 26, fontWeight: FontWeight.w600, letterSpacing: -0.5)),
                   ),
                   _CircleIconButton(
                     icon: Icons.help_outline,
-                    label: 'Hilfe',
-                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const InfoPage())),
+                    label: L('Hilfe', 'Help'),
+                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => InfoPage())),
+                  ),
+                  SizedBox(width: 8),
+                  // Sprache wechseln: zeigt die aktuelle Sprache, Tipp wechselt zwischen Deutsch und Englisch
+                  _CircleIconButton(
+                    text: appLang == 'en' ? 'EN' : 'DE',
+                    label: L('Sprache: Deutsch – tippen für Englisch', 'Language: English – tap for German'),
+                    onTap: _toggleLanguage,
                   ),
                 ],
               ),
-              const SizedBox(height: 20),
+              SizedBox(height: 20),
               _buildMaskCards(),
-              const SizedBox(height: 4),
+              SizedBox(height: 4),
               Expanded(child: _buildHero(info)),
               _ModeSwitch(
                 mode: mode,
                 onChanged: (m) => setState(() => mode = m),
               ),
-              const SizedBox(height: 16),
+              SizedBox(height: 16),
               _buildActions(info, isConnected),
             ],
           ),
@@ -1370,21 +1404,21 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (ids.isEmpty) {
       return _MaskCard(
         title: kDeviceName,
-        status: requirementsOk ? 'Suche …' : 'Bluetooth ist aus',
+        status: requirementsOk ? L('Suche …', 'Searching …') : L('Bluetooth ist aus', 'Bluetooth is off'),
         state: MaskState.searching,
-        hint: 'Zweimal schnell aufs Logo der Maske drücken – die App verbindet sich automatisch.',
+        hint: L('Zweimal schnell aufs Logo der Maske drücken – die App verbindet sich automatisch.', 'Quickly press the mask logo twice – the app connects automatically.'),
       );
     }
     return Column(
       children: [
         AnimatedContainer(
-          duration: const Duration(milliseconds: 250),
+          duration: Duration(milliseconds: 250),
           curve: Curves.easeOut,
           height: connected != null ? 110 + (_bleCountdownVisible ? 42 : 0) + (batteryLow ? 48 : 0) : 166,
           child: PageView.builder(
             controller: pageController,
             itemCount: ids.length,
-            physics: connected != null ? const NeverScrollableScrollPhysics() : const PageScrollPhysics(),
+            physics: connected != null ? NeverScrollableScrollPhysics() : PageScrollPhysics(),
             onPageChanged: (i) {
               setState(() => pageIndex = i);
               _maybeAutoConnect();
@@ -1402,13 +1436,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   title: maskLabel(mid),
                   status: isThis
                       ? (chargeState == 1
-                          ? 'Verbunden · lädt'
+                          ? L('Verbunden · lädt', 'Connected · charging')
                           : chargeState == 2
-                              ? 'Verbunden · voll geladen'
-                              : 'Verbunden')
+                              ? L('Verbunden · voll geladen', 'Connected · fully charged')
+                              : L('Verbunden', 'Connected'))
                       : isConnecting
-                          ? 'Verbinde …'
-                          : (requirementsOk ? 'Nicht verbunden · suche …' : 'Bluetooth ist aus'),
+                          ? L('Verbinde …', 'Connecting …')
+                          : (requirementsOk ? L('Nicht verbunden · suche …', 'Not connected · searching …') : L('Bluetooth ist aus', 'Bluetooth is off')),
                   state: isThis
                       ? MaskState.connected
                       : isConnecting
@@ -1418,21 +1452,21 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   charging: isThis && charging,
                   bleLeft: isThis ? left : null,
                   lowBattery: isThis && batteryLow,
-                  hint: isThis ? null : 'Zweimal schnell aufs Logo der Maske drücken – die App verbindet sich automatisch.',
+                  hint: isThis ? null : L('Zweimal schnell aufs Logo der Maske drücken – die App verbindet sich automatisch.', 'Quickly press the mask logo twice – the app connects automatically.'),
                 ),
               );
             },
           ),
         ),
         if (ids.length > 1) ...[
-          const SizedBox(height: 10),
+          SizedBox(height: 10),
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               for (var i = 0; i < ids.length; i++)
                 AnimatedContainer(
-                  duration: const Duration(milliseconds: 200),
-                  margin: const EdgeInsets.symmetric(horizontal: 3),
+                  duration: Duration(milliseconds: 200),
+                  margin: EdgeInsets.symmetric(horizontal: 3),
                   width: i == pageIndex ? 18 : 6,
                   height: 6,
                   decoration: BoxDecoration(
@@ -1468,10 +1502,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (at != null && now.isBefore(at)) {
         final left = at.difference(now);
         final inText = 'in ${formatHm((left.inSeconds / 60).ceil())}';
-        sub = isSameDay(at, now) ? inText : 'morgen · $inText';
+        sub = isSameDay(at, now) ? inText : L('morgen · $inText', 'tomorrow · $inText');
         active = true;
       } else {
-        sub = 'Weckzeit abgelaufen';
+        sub = L('Weckzeit abgelaufen', 'Wake time passed');
         dim = true;
       }
     } else if (info.hasTimer) {
@@ -1482,12 +1516,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         active = true;
       } else {
         big = formatHm(info.timerMinutes!);
-        sub = 'Timer abgelaufen';
+        sub = L('Timer abgelaufen', 'Timer finished');
         dim = true;
       }
     } else {
       big = '--:--';
-      sub = 'Kein Lichtwecker gestellt';
+      sub = L('Kein Lichtwecker gestellt', 'No light alarm set');
       dim = true;
     }
 
@@ -1501,11 +1535,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final maskSaysNone = connected != null && maskAlarm == 0;
     if (info.isEmpty && connected != null && maskAlarm == 1) {
       // Wecker wurde z. B. von einem anderen Handy gestellt – die Uhrzeit kennt nur die Maske.
-      sub = 'Auf der Maske ist ein Wecker gestellt';
+      sub = L('Auf der Maske ist ein Wecker gestellt', 'An alarm is set on the mask');
       dim = false;
     }
     if (maskSaysLight || (inLocalWindow && !maskSaysNone)) {
-      sub = 'Sonnenaufgang läuft';
+      sub = L('Sonnenaufgang läuft', 'Sunrise in progress');
       dim = false;
       if (info.hasTimer && wakeMoment != null && !now.isBefore(wakeMoment)) {
         big = '${_two(wakeMoment.hour)}:${_two(wakeMoment.minute)}';
@@ -1518,9 +1552,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     return Column(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        const Text('LICHTWECKER',
+        Text(L('LICHTWECKER', 'LIGHT ALARM'),
             style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, letterSpacing: 2, color: kBlaugrau)),
-        const SizedBox(height: 4),
+        SizedBox(height: 4),
         FittedBox(
           fit: BoxFit.scaleDown,
           child: Text(
@@ -1530,12 +1564,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               fontWeight: FontWeight.w300,
               letterSpacing: -3,
               height: 1.05,
-              color: dim ? const Color(0xFF5E6E72) : Colors.white,
-              fontFeatures: const [FontFeature.tabularFigures()],
+              color: dim ? Color(0xFF5E6E72) : Colors.white,
+              fontFeatures: [FontFeature.tabularFigures()],
             ),
           ),
         ),
-        const SizedBox(height: 6),
+        SizedBox(height: 6),
         Text(sub, style: TextStyle(fontSize: 16, color: dim ? kTextDim : kTextSoft)),
       ],
     );
@@ -1544,11 +1578,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Widget _buildActions(AlarmInfo info, bool isConnected) {
     String label;
     if (!isConnected) {
-      label = connectingId != null ? 'Verbinde …' : 'Warte auf Schlafmaske …';
+      label = connectingId != null ? L('Verbinde …', 'Connecting …') : L('Warte auf Schlafmaske …', 'Waiting for the mask …');
     } else if (mode == 0) {
-      label = info.hasWake ? 'Weckzeit ändern' : 'Weckzeit stellen';
+      label = info.hasWake ? L('Weckzeit ändern', 'Change wake time') : L('Weckzeit stellen', 'Set wake time');
     } else {
-      label = info.hasTimer ? 'Timer ändern' : 'Timer stellen';
+      label = info.hasTimer ? L('Timer ändern', 'Change timer') : L('Timer stellen', 'Set timer');
     }
 
     return Column(
@@ -1562,7 +1596,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     backgroundColor: kBlaugrau,
                     foregroundColor: kOnAccent,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                    textStyle: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+                    textStyle: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
                   ),
                   onPressed: _openPicker,
                   child: Text(label),
@@ -1571,9 +1605,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   style: OutlinedButton.styleFrom(
                     foregroundColor: kTextDim,
                     disabledForegroundColor: kTextDim,
-                    side: const BorderSide(color: kBorder),
+                    side: BorderSide(color: kBorder),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                    textStyle: const TextStyle(fontSize: 17, fontWeight: FontWeight.w500),
+                    textStyle: TextStyle(fontSize: 17, fontWeight: FontWeight.w500),
                   ),
                   onPressed: null,
                   child: Text(label),
@@ -1583,14 +1617,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           height: 44,
           child: isConnected && (!info.isEmpty || maskAlarm == 1 || maskAlarm == 2)
               ? TextButton(
-                  style: TextButton.styleFrom(foregroundColor: kTextDim, textStyle: const TextStyle(fontSize: 15)),
+                  style: TextButton.styleFrom(foregroundColor: kTextDim, textStyle: TextStyle(fontSize: 15)),
                   onPressed: _clear,
-                  child: const Text('Lichtwecker löschen'),
+                  child: Text(L('Lichtwecker löschen', 'Delete light alarm')),
                 )
               : Center(
                   child: Text(
-                    isConnected ? '' : 'Ändern geht nur, wenn die Maske verbunden ist',
-                    style: const TextStyle(fontSize: 13, color: kTextDim),
+                    isConnected ? '' : L('Ändern geht nur, wenn die Maske verbunden ist', 'Changes are only possible while the mask is connected'),
+                    style: TextStyle(fontSize: 13, color: kTextDim),
                   ),
                 ),
         ),
@@ -1615,7 +1649,7 @@ class _MaskCard extends StatelessWidget {
   final String? hint;
   final bool lowBattery;
 
-  const _MaskCard({
+  _MaskCard({
     required this.title,
     required this.status,
     required this.state,
@@ -1630,7 +1664,7 @@ class _MaskCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final connected = state == MaskState.connected;
     return Container(
-      padding: const EdgeInsets.all(18),
+      padding: EdgeInsets.all(18),
       decoration: BoxDecoration(color: kCard, borderRadius: BorderRadius.circular(22)),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -1648,12 +1682,12 @@ class _MaskCard extends StatelessWidget {
                       width: 48,
                       height: 48,
                       decoration: BoxDecoration(
-                        color: const Color(0xFF1A2224),
+                        color: Color(0xFF1A2224),
                         borderRadius: BorderRadius.circular(14),
                       ),
-                      child: const Icon(Icons.bedtime_outlined, color: Color(0xFF5E6E72)),
+                      child: Icon(Icons.bedtime_outlined, color: Color(0xFF5E6E72)),
                     ),
-              const SizedBox(width: 14),
+              SizedBox(width: 14),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1661,8 +1695,8 @@ class _MaskCard extends StatelessWidget {
                     Text(title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
-                    const SizedBox(height: 3),
+                        style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+                    SizedBox(height: 3),
                     Row(
                       children: [
                         if (connected) ...[
@@ -1671,7 +1705,7 @@ class _MaskCard extends StatelessWidget {
                             height: 8,
                             decoration: BoxDecoration(color: kBlaugrau, borderRadius: BorderRadius.circular(4)),
                           ),
-                          const SizedBox(width: 6),
+                          SizedBox(width: 6),
                         ],
                         Flexible(
                           child: Text(status,
@@ -1685,7 +1719,7 @@ class _MaskCard extends StatelessWidget {
               ),
               if (connected && battery != null) _BatteryBadge(percent: battery!, charging: charging),
               if (!connected)
-                const SizedBox(
+                SizedBox(
                   width: 22,
                   height: 22,
                   child: CircularProgressIndicator(strokeWidth: 2.2, color: kBlaugrau, backgroundColor: kTrack),
@@ -1695,7 +1729,7 @@ class _MaskCard extends StatelessWidget {
           if (connected) ...[
             // Countdown erst in den letzten 20 s – vorher bewusst keine laufende Zeit (setzt sonst unter Druck)
             if (bleLeft != null && bleLeft! <= kBleCountdownSeconds) ...[
-              const SizedBox(height: 14),
+              SizedBox(height: 14),
               ClipRRect(
                 borderRadius: BorderRadius.circular(2),
                 child: LinearProgressIndicator(
@@ -1705,23 +1739,23 @@ class _MaskCard extends StatelessWidget {
                   backgroundColor: kTrack,
                 ),
               ),
-              const SizedBox(height: 8),
+              SizedBox(height: 8),
               Text(
-                bleLeft! > 0 ? 'Bluetooth schaltet in $bleLeft s ab' : 'Bluetooth der Maske schaltet gleich ab',
-                style: const TextStyle(fontSize: 13, color: kTextDim),
+                bleLeft! > 0 ? L('Bluetooth schaltet in $bleLeft s ab', 'Bluetooth turns off in $bleLeft s') : L('Bluetooth der Maske schaltet gleich ab', 'The mask\'s Bluetooth is turning off'),
+                style: TextStyle(fontSize: 13, color: kTextDim),
               ),
             ],
             if (lowBattery) ...[
-              const SizedBox(height: 14),
+              SizedBox(height: 14),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                padding: EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                 decoration: BoxDecoration(color: kHint, borderRadius: BorderRadius.circular(14)),
-                child: const Row(
+                child: Row(
                   children: [
                     Icon(Icons.battery_alert, size: 20, color: kWarn),
                     SizedBox(width: 10),
                     Expanded(
-                      child: Text('Akku niedrig – bitte vor der Nacht laden',
+                      child: Text(L('Akku niedrig – bitte vor der Nacht laden', 'Battery low – please charge before tonight'),
                           style: TextStyle(fontSize: 14, color: kTextSoft)),
                     ),
                   ],
@@ -1730,16 +1764,16 @@ class _MaskCard extends StatelessWidget {
             ],
           ] else if (hint != null)
             Container(
-              margin: const EdgeInsets.only(top: 14),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              margin: EdgeInsets.only(top: 14),
+              padding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               decoration: BoxDecoration(color: kHint, borderRadius: BorderRadius.circular(14)),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Icon(Icons.info_outline, size: 20, color: kBlaugrau),
-                  const SizedBox(width: 10),
+                  Icon(Icons.info_outline, size: 20, color: kBlaugrau),
+                  SizedBox(width: 10),
                   Expanded(
-                    child: Text(hint!, style: const TextStyle(fontSize: 14, height: 1.4, color: kTextSoft)),
+                    child: Text(hint!, style: TextStyle(fontSize: 14, height: 1.4, color: kTextSoft)),
                   ),
                 ],
               ),
@@ -1753,7 +1787,7 @@ class _MaskCard extends StatelessWidget {
 class _BatteryBadge extends StatelessWidget {
   final int percent;
   final bool charging;
-  const _BatteryBadge({required this.percent, this.charging = false});
+  _BatteryBadge({required this.percent, this.charging = false});
 
   @override
   Widget build(BuildContext context) {
@@ -1774,8 +1808,8 @@ class _BatteryBadge extends StatelessWidget {
     return Row(
       children: [
         RotatedBox(quarterTurns: 1, child: Icon(icon, size: 22, color: charging ? kBlaugrau : kTextSoft)),
-        const SizedBox(width: 4),
-        Text('$percent %', style: const TextStyle(fontSize: 15, color: kTextSoft)),
+        SizedBox(width: 4),
+        Text('$percent %', style: TextStyle(fontSize: 15, color: kTextSoft)),
       ],
     );
   }
@@ -1784,7 +1818,7 @@ class _BatteryBadge extends StatelessWidget {
 class _ModeSwitch extends StatelessWidget {
   final int mode;
   final ValueChanged<int> onChanged;
-  const _ModeSwitch({required this.mode, required this.onChanged});
+  _ModeSwitch({required this.mode, required this.onChanged});
 
   @override
   Widget build(BuildContext context) {
@@ -1797,7 +1831,7 @@ class _ModeSwitch extends StatelessWidget {
           child: GestureDetector(
             onTap: () => onChanged(value),
             child: AnimatedContainer(
-              duration: const Duration(milliseconds: 180),
+              duration: Duration(milliseconds: 180),
               height: 44,
               alignment: Alignment.center,
               decoration: BoxDecoration(
@@ -1817,18 +1851,19 @@ class _ModeSwitch extends StatelessWidget {
     }
 
     return Container(
-      padding: const EdgeInsets.all(4),
+      padding: EdgeInsets.all(4),
       decoration: BoxDecoration(color: kCard, borderRadius: BorderRadius.circular(14)),
-      child: Row(children: [tab('Uhrzeit', 0), const SizedBox(width: 4), tab('Timer', 1)]),
+      child: Row(children: [tab(L('Uhrzeit', 'Time'), 0), SizedBox(width: 4), tab('Timer', 1)]),
     );
   }
 }
 
 class _CircleIconButton extends StatelessWidget {
-  final IconData icon;
+  final IconData? icon;
+  final String? text;
   final String label;
   final VoidCallback onTap;
-  const _CircleIconButton({required this.icon, required this.label, required this.onTap});
+  _CircleIconButton({this.icon, this.text, required this.label, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -1836,12 +1871,20 @@ class _CircleIconButton extends StatelessWidget {
       label: label,
       button: true,
       child: Material(
-        color: const Color(0xFF141A1C),
-        shape: const CircleBorder(),
+        color: Color(0xFF141A1C),
+        shape: CircleBorder(),
         child: InkWell(
-          customBorder: const CircleBorder(),
+          customBorder: CircleBorder(),
           onTap: onTap,
-          child: SizedBox(width: 44, height: 44, child: Icon(icon, color: kBlaugrau, size: 22)),
+          child: SizedBox(
+            width: 44,
+            height: 44,
+            child: text != null
+                ? Center(
+                    child: Text(text!,
+                        style: TextStyle(color: kBlaugrau, fontSize: 14, fontWeight: FontWeight.w700, letterSpacing: 0.5)))
+                : Icon(icon, color: kBlaugrau, size: 22),
+          ),
         ),
       ),
     );
@@ -1852,21 +1895,21 @@ class _RequirementRow extends StatelessWidget {
   final bool ok;
   final String label;
   final String hint;
-  const _RequirementRow({required this.ok, required this.label, required this.hint});
+  _RequirementRow({required this.ok, required this.label, required this.hint});
 
   @override
   Widget build(BuildContext context) {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Icon(ok ? Icons.check_circle : Icons.cancel, color: ok ? kBlaugrau : const Color(0xFFE07A5F), size: 22),
-        const SizedBox(width: 10),
+        Icon(ok ? Icons.check_circle : Icons.cancel, color: ok ? kBlaugrau : Color(0xFFE07A5F), size: 22),
+        SizedBox(width: 10),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(label, style: const TextStyle(color: Colors.white, fontSize: 15)),
-              if (!ok) Text(hint, style: const TextStyle(color: kTextDim, fontSize: 13)),
+              Text(label, style: TextStyle(color: Colors.white, fontSize: 15)),
+              if (!ok) Text(hint, style: TextStyle(color: kTextDim, fontSize: 13)),
             ],
           ),
         ),
@@ -1885,7 +1928,7 @@ class TimeWheelSheet extends StatefulWidget {
   final int initialMinute;
   final String maskId;
   final bool phoneAlarmSupported;
-  const TimeWheelSheet({
+  TimeWheelSheet({
     super.key,
     required this.isTimer,
     required this.initialHour,
@@ -1993,11 +2036,11 @@ class _TimeWheelSheetState extends State<TimeWheelSheet> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: Text('„${_presetLabel(v)}“ entfernen?'),
-        content: Text(widget.isTimer ? 'Der gemerkte Timer wird gelöscht.' : 'Die gemerkte Weckzeit wird gelöscht.'),
+        title: Text(L('„${_presetLabel(v)}“ entfernen?', 'Remove “${_presetLabel(v)}”?')),
+        content: Text(widget.isTimer ? L('Der gemerkte Timer wird gelöscht.', 'The saved timer will be deleted.') : L('Die gemerkte Weckzeit wird gelöscht.', 'The saved wake time will be deleted.')),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Abbrechen')),
-          TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Entfernen')),
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(L('Abbrechen', 'Cancel'))),
+          TextButton(onPressed: () => Navigator.pop(c, true), child: Text(L('Entfernen', 'Remove'))),
         ],
       ),
     );
@@ -2030,20 +2073,20 @@ class _TimeWheelSheetState extends State<TimeWheelSheet> {
     final now = DateTime.now();
     if (widget.isTimer) {
       final total = hour * 60 + minute;
-      if (total < kMinLeadMinutes) return 'Mindestens $kMinLeadMinutes Minuten';
+      if (total < kMinLeadMinutes) return L('Mindestens $kMinLeadMinutes Minuten', 'At least $kMinLeadMinutes minutes');
       final end = now.add(Duration(minutes: total));
-      final day = isSameDay(end, now) ? '' : 'morgen ';
-      return 'Wach ${day}um ${_two(end.hour)}:${_two(end.minute)}';
+      final day = isSameDay(end, now) ? '' : L('morgen ', 'tomorrow ');
+      return L('Wach ${day}um ${_two(end.hour)}:${_two(end.minute)}', 'Awake ${day}at ${_two(end.hour)}:${_two(end.minute)}');
     }
     final at = nextWake(hour, minute, now);
     final inText = 'in ${formatHm((at.difference(now).inSeconds / 60).ceil())}';
-    if (isSameDay(at, now)) return 'Heute · $inText';
+    if (isSameDay(at, now)) return L('Heute · $inText', 'Today · $inText');
     // Für heute zu knapp (weniger als 20 min Vorlauf) oder Uhrzeit schon vorbei → morgen.
     final today = DateTime(now.year, now.month, now.day, hour, minute);
     if (today.isAfter(now)) {
-      return 'Morgen – für heute zu knapp (mind. $kMinLeadMinutes Min. Vorlauf)';
+      return L('Morgen – für heute zu knapp (mind. $kMinLeadMinutes Min. Vorlauf)', 'Tomorrow – too soon for today (min. $kMinLeadMinutes min lead time)');
     }
-    return 'Morgen · $inText';
+    return L('Morgen · $inText', 'Tomorrow · $inText');
   }
 
   Widget wheel(FixedExtentScrollController ctrl, int count, int offset, ValueChanged<int> onChanged, String unit,
@@ -2054,14 +2097,14 @@ class _TimeWheelSheetState extends State<TimeWheelSheet> {
         scrollController: ctrl,
         itemExtent: 46,
         looping: true,
-        selectionOverlay: const SizedBox.shrink(),
+        selectionOverlay: SizedBox.shrink(),
         onSelectedItemChanged: (i) => setState(() => onChanged(i)),
         children: [
           for (var i = 0; i < count; i++)
             Center(
               child: Text(
                 widget.isTimer ? '${i + offset} $unit' : _two(i + offset),
-                style: const TextStyle(fontSize: 26, color: Colors.white, fontFeatures: [FontFeature.tabularFigures()]),
+                style: TextStyle(fontSize: 26, color: Colors.white, fontFeatures: [FontFeature.tabularFigures()]),
               ),
             ),
         ],
@@ -2083,7 +2126,7 @@ class _TimeWheelSheetState extends State<TimeWheelSheet> {
               onTap: () => _applyPreset(v),
               onLongPress: () => _removePreset(v),
             ),
-          if (canAdd) _PresetChip(label: 'Merken', icon: Icons.add, onTap: _addPreset),
+          if (canAdd) _PresetChip(label: L('Merken', 'Add'), icon: Icons.add, onTap: _addPreset),
         ],
       ),
     );
@@ -2091,32 +2134,32 @@ class _TimeWheelSheetState extends State<TimeWheelSheet> {
 
   Widget _phoneRow() {
     return Container(
-      padding: const EdgeInsets.fromLTRB(14, 4, 8, 4),
+      padding: EdgeInsets.fromLTRB(14, 4, 8, 4),
       decoration: BoxDecoration(color: kCardInner, borderRadius: BorderRadius.circular(12)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              const Icon(Icons.notifications_active_outlined, size: 20, color: kBlaugrau),
-              const SizedBox(width: 10),
-              const Expanded(
-                child: Text('Handywecker mitstellen', style: TextStyle(fontSize: 15, color: Colors.white)),
+              Icon(Icons.notifications_active_outlined, size: 20, color: kBlaugrau),
+              SizedBox(width: 10),
+              Expanded(
+                child: Text(L('Handywecker mitstellen', 'Set phone alarm too'), style: TextStyle(fontSize: 15, color: Colors.white)),
               ),
               Switch(
                 value: phoneAlarm,
                 onChanged: _togglePhone,
                 activeTrackColor: kBlaugrau,
                 inactiveTrackColor: kTrack,
-                thumbColor: const WidgetStatePropertyAll(Colors.white),
-                trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+                thumbColor: WidgetStatePropertyAll(Colors.white),
+                trackOutlineColor: WidgetStatePropertyAll(Colors.transparent),
               ),
             ],
           ),
           if (phoneDenied)
-            const Padding(
+            Padding(
               padding: EdgeInsets.only(bottom: 8, right: 6),
-              child: Text('Nicht erlaubt – in den Einstellungen unter Somnus „Wecker“ erlauben.',
+              child: Text(L('Nicht erlaubt – in den Einstellungen unter Somnus „Wecker“ erlauben.', 'Not allowed – allow “Alarms” for Somnus in Settings.'),
                   style: TextStyle(fontSize: 13, color: kWarn)),
             ),
         ],
@@ -2128,7 +2171,7 @@ class _TimeWheelSheetState extends State<TimeWheelSheet> {
   Widget build(BuildContext context) {
     final valid = !widget.isTimer || hour * 60 + minute >= kMinLeadMinutes;
     return Container(
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         color: kCard,
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
@@ -2144,17 +2187,17 @@ class _TimeWheelSheetState extends State<TimeWheelSheet> {
               decoration: BoxDecoration(color: kBorder, borderRadius: BorderRadius.circular(3)),
             ),
           ),
-          const SizedBox(height: 18),
-          Text(widget.isTimer ? 'Timer wählen' : 'Weckzeit wählen',
-              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600, color: Colors.white)),
-          const SizedBox(height: 4),
+          SizedBox(height: 18),
+          Text(widget.isTimer ? L('Timer wählen', 'Choose timer') : L('Weckzeit wählen', 'Choose wake time'),
+              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600, color: Colors.white)),
+          SizedBox(height: 4),
           Text(
-            widget.isTimer ? 'Nach dieser Zeit bist du wach.' : 'Zu dieser Uhrzeit bist du wach.',
-            style: const TextStyle(fontSize: 14, color: kTextDim),
+            widget.isTimer ? L('Nach dieser Zeit bist du wach.', 'After this time you\'re awake.') : L('Zu dieser Uhrzeit bist du wach.', 'At this time you\'re awake.'),
+            style: TextStyle(fontSize: 14, color: kTextDim),
           ),
-          const SizedBox(height: 14),
+          SizedBox(height: 14),
           _presetRow(),
-          const SizedBox(height: 6),
+          SizedBox(height: 6),
           SizedBox(
             height: 210,
             child: Stack(
@@ -2168,20 +2211,20 @@ class _TimeWheelSheetState extends State<TimeWheelSheet> {
                   children: [
                     wheel(hCtrl, 24, 0, _onHour, 'h'),
                     if (!widget.isTimer)
-                      const Text(':', style: TextStyle(fontSize: 26, color: Colors.white)),
+                      Text(':', style: TextStyle(fontSize: 26, color: Colors.white)),
                     wheel(mCtrl, 60 - minOffset, minOffset, _onMinute, 'min', key: ValueKey(minuteWheelGen)),
                   ],
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 8),
-          Text(summary, textAlign: TextAlign.center, style: const TextStyle(fontSize: 14, color: kTextSoft)),
+          SizedBox(height: 8),
+          Text(summary, textAlign: TextAlign.center, style: TextStyle(fontSize: 14, color: kTextSoft)),
           if (widget.phoneAlarmSupported) ...[
-            const SizedBox(height: 14),
+            SizedBox(height: 14),
             _phoneRow(),
           ],
-          const SizedBox(height: 18),
+          SizedBox(height: 18),
           Row(
             children: [
               Expanded(
@@ -2190,16 +2233,16 @@ class _TimeWheelSheetState extends State<TimeWheelSheet> {
                   child: OutlinedButton(
                     style: OutlinedButton.styleFrom(
                       foregroundColor: kTextSoft,
-                      side: const BorderSide(color: kBorder),
+                      side: BorderSide(color: kBorder),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                      textStyle: const TextStyle(fontSize: 17, fontWeight: FontWeight.w500),
+                      textStyle: TextStyle(fontSize: 17, fontWeight: FontWeight.w500),
                     ),
                     onPressed: () => Navigator.pop(context),
-                    child: const Text('Abbrechen'),
+                    child: Text(L('Abbrechen', 'Cancel')),
                   ),
                 ),
               ),
-              const SizedBox(width: 10),
+              SizedBox(width: 10),
               Expanded(
                 child: SizedBox(
                   height: 56,
@@ -2209,10 +2252,10 @@ class _TimeWheelSheetState extends State<TimeWheelSheet> {
                       foregroundColor: kOnAccent,
                       disabledBackgroundColor: kTrack,
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                      textStyle: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+                      textStyle: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
                     ),
                     onPressed: valid ? () => Navigator.pop(context, [hour, minute]) : null,
-                    child: const Text('Speichern'),
+                    child: Text(L('Speichern', 'Save')),
                   ),
                 ),
               ),
@@ -2230,13 +2273,13 @@ class _PresetChip extends StatelessWidget {
   final bool selected;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
-  const _PresetChip({required this.label, required this.onTap, this.icon, this.selected = false, this.onLongPress});
+  _PresetChip({required this.label, required this.onTap, this.icon, this.selected = false, this.onLongPress});
 
   @override
   Widget build(BuildContext context) {
     final isAdd = icon != null;
     return Padding(
-      padding: const EdgeInsets.only(right: 8),
+      padding: EdgeInsets.only(right: 8),
       child: Material(
         color: selected ? kSelected : (isAdd ? Colors.transparent : kCardInner),
         shape: RoundedRectangleBorder(
@@ -2252,13 +2295,13 @@ class _PresetChip extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (isAdd) ...[Icon(icon, size: 18, color: kBlaugrau), const SizedBox(width: 4)],
+                if (isAdd) ...[Icon(icon, size: 18, color: kBlaugrau), SizedBox(width: 4)],
                 Text(label,
                     style: TextStyle(
                       fontSize: 15,
                       color: isAdd ? kBlaugrau : Colors.white,
                       fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                      fontFeatures: const [FontFeature.tabularFigures()],
+                      fontFeatures: [FontFeature.tabularFigures()],
                     )),
               ],
             ),
@@ -2274,96 +2317,96 @@ class _PresetChip extends StatelessWidget {
 // ============================================================
 
 class InfoPage extends StatelessWidget {
-  const InfoPage({super.key});
+  InfoPage({super.key});
 
-  static const _steps = [
+  static List<(String, String)> get _steps => [
     (
-      'Zweimal aufs Logo drücken',
-      'Maske auf Höhe des Logos zwischen Daumen und Zeigefinger nehmen und zweimal schnell aufs Logo drücken. '
-          'Die App verbindet sich automatisch.'
+      L('Zweimal aufs Logo drücken', 'Press the logo twice'),
+      L('Maske auf Höhe des Logos zwischen Daumen und Zeigefinger nehmen und zweimal schnell aufs Logo drücken. '
+          'Die App verbindet sich automatisch.', 'Hold the mask at the logo between thumb and index finger and quickly press the logo twice. The app connects automatically.')
     ),
-    ('Weckzeit oder Timer einstellen', 'Zeit am Rad wählen und speichern – sie geht direkt an die Maske.'),
-    ('Maske aufsetzen und schlafen', 'Zu deiner Weckzeit ist es hell.'),
+    (L('Weckzeit oder Timer einstellen', 'Set a wake time or timer'), L('Zeit am Rad wählen und speichern – sie geht direkt an die Maske.', 'Pick a time on the wheel and save – it goes straight to the mask.')),
+    (L('Maske aufsetzen und schlafen', 'Put on the mask and sleep'), L('Zu deiner Weckzeit ist es hell.', 'At your wake time it\'s light.')),
   ];
 
-  static const _faq = [
+  static List<(IconData, String, String)> get _faq => [
     (
       Icons.bluetooth,
-      'Verbinden und Bluetooth-Zeit',
-      'Nimm die Maske auf Höhe des Logos zwischen Daumen und Zeigefinger und drück zweimal schnell auf das Logo. '
+      L('Verbinden und Bluetooth-Zeit', 'Connecting and Bluetooth time'),
+      L('Nimm die Maske auf Höhe des Logos zwischen Daumen und Zeigefinger und drück zweimal schnell auf das Logo. '
           'Dann ist Bluetooth an, die App findet die Maske und verbindet sich automatisch.\n\n'
           'Ab der Verbindung hast du etwa 2 Minuten Zeit zum Einstellen. In den letzten 20 Sekunden zeigt die '
           'Masken-Karte einen Countdown, danach schaltet die Maske Bluetooth ab, um Akku zu sparen.\n\n'
-          'Ein einzelner Druck – etwa wenn du nachts auf der Maske liegst – startet nichts.'
+          'Ein einzelner Druck – etwa wenn du nachts auf der Maske liegst – startet nichts.', 'Hold the mask at the logo between thumb and index finger and quickly press the logo twice. Bluetooth turns on, and the app finds the mask and connects automatically.\n\nOnce connected, you have about 2 minutes to make your settings. During the last 20 seconds the mask card shows a countdown; then the mask turns off Bluetooth to save battery.\n\nA single press – for example when you lie on the mask at night – starts nothing.')
     ),
     (
       Icons.alarm,
-      'Weckzeit und Timer',
-      'Uhrzeit: die Uhrzeit, zu der du wach sein möchtest. Timer: nach dieser Dauer bist du wach.\n\n'
+      L('Weckzeit und Timer', 'Wake time and timer'),
+      L('Uhrzeit: die Uhrzeit, zu der du wach sein möchtest. Timer: nach dieser Dauer bist du wach.\n\n'
           'Jeder Wecker braucht mindestens 20 Minuten Vorlauf, damit der ganze Sonnenaufgang Platz hat. '
           'Ein Timer beginnt deshalb bei 20 Minuten – dann startet das Licht sofort. Liegt eine Weckzeit weniger als 20 Minuten entfernt, gilt sie '
-          'für morgen – die App zeigt dann „morgen“ an.'
+          'für morgen – die App zeigt dann „morgen“ an.', 'Time: the time at which you want to be awake. Timer: after this duration you\'re awake.\n\nEvery alarm needs at least 20 minutes of lead time so the whole sunrise fits. A timer therefore starts at 20 minutes – then the light starts right away. If a wake time is less than 20 minutes away, it applies to tomorrow – the app then shows “tomorrow”.')
     ),
     (
       Icons.wb_twilight,
-      'So weckt dich das Licht',
-      'Der Sonnenaufgang beginnt 20 Minuten vor deiner Weckzeit: Die LEDs werden 10 Minuten lang langsam '
+      L('So weckt dich das Licht', 'How the light wakes you'),
+      L('Der Sonnenaufgang beginnt 20 Minuten vor deiner Weckzeit: Die LEDs werden 10 Minuten lang langsam '
           'heller und leuchten dann 10 Minuten voll. Zu deiner Weckzeit wird das Licht innerhalb von etwa '
           '20 Sekunden dunkler und geht aus.\n\n'
-          'Für einen Ton-Wecker schalte beim Stellen „Handywecker mitstellen“ ein.'
+          'Für einen Ton-Wecker schalte beim Stellen „Handywecker mitstellen“ ein.', 'The sunrise starts 20 minutes before your wake time: the LEDs slowly get brighter for 10 minutes and then shine at full brightness for 10 minutes. At your wake time the light dims within about 20 seconds and switches off.\n\nFor a sound alarm, turn on “Set phone alarm too” when setting.')
     ),
     (
       Icons.link,
-      'Weiteres Handy koppeln',
-      'Die Maske verbindet sich nur mit gekoppelten Handys. Das erste Handy koppelt direkt – einfach „Koppeln“ '
+      L('Weiteres Handy koppeln', 'Pair another phone'),
+      L('Die Maske verbindet sich nur mit gekoppelten Handys. Das erste Handy koppelt direkt – einfach „Koppeln“ '
           'bestätigen, die Maske blitzt zweimal.\n\nWeiteres Handy: Maske einschalten (zweimal schnell aufs Logo), '
           'Logo loslassen und dann 5 Sekunden gedrückt halten, bis die Maske langsam blinkt. Jetzt mit dem neuen '
           'Handy die App öffnen und „Koppeln“ bestätigen.\n\nAlle Kopplungen löschen (z. B. bei Weitergabe der Maske): '
           'Maske einschalten, Logo loslassen, dann 15 Sekunden halten, bis die Maske schnell blinkt. Danach am Handy '
           'die alte Kopplung entfernen – iPhone: Einstellungen › Bluetooth › „Schlafmaske“ › ⓘ › „Dieses Gerät '
-          'ignorieren“; Android: Einstellungen › Bluetooth › „Schlafmaske“ › Entkoppeln.'
+          'ignorieren“; Android: Einstellungen › Bluetooth › „Schlafmaske“ › Entkoppeln.', 'The mask only connects to paired phones. The first phone pairs directly – just confirm “Pair”, and the mask flashes twice.\n\nAnother phone: switch on the mask (quickly press the logo twice), release the logo, then hold it for 5 seconds until the mask blinks slowly. Now open the app on the new phone and confirm “Pair”.\n\nDelete all pairings (e.g. when passing the mask on): switch on the mask, release the logo, then hold it for 15 seconds until the mask blinks quickly. Then remove the old pairing on the phone – iPhone: Settings › Bluetooth › “Schlafmaske” › ⓘ › “Forget This Device”; Android: Settings › Bluetooth › “Schlafmaske” › Unpair.')
     ),
     (
       Icons.bookmark_border,
-      'Zeiten merken',
-      'Beim Stellen merkt sich „+ Merken“ die gewählte Zeit – bis zu fünf Weckzeiten und fünf Timer je Maske. '
-          'Ein Tipp übernimmt die Zeit ins Rad, gedrückt halten entfernt sie.'
+      L('Zeiten merken', 'Saved times'),
+      L('Beim Stellen merkt sich „+ Merken“ die gewählte Zeit – bis zu fünf Weckzeiten und fünf Timer je Maske. '
+          'Ein Tipp übernimmt die Zeit ins Rad, gedrückt halten entfernt sie.', 'When setting, “+ Add” saves the chosen time – up to five wake times and five timers per mask. A tap puts the time on the wheel; press and hold removes it.')
     ),
     (
       Icons.notifications_active_outlined,
-      'Handywecker mitstellen',
-      'Ist der Schalter beim Stellen an, stellt die App zusätzlich einen Wecker auf deinem Handy – genau zu '
+      L('Handywecker mitstellen', 'Set phone alarm too'),
+      L('Ist der Schalter beim Stellen an, stellt die App zusätzlich einen Wecker auf deinem Handy – genau zu '
           'deiner Weckzeit bzw. zum Ende des Timers.\n\niPhone (ab iOS 26): Der Wecker klingelt auch im '
           'Lautlos-Modus und wird beim Ändern oder Löschen des Lichtweckers mit angepasst.\n\nAndroid: Der Wecker '
-          'landet in deiner Uhr-App. Einen alten Wecker musst du dort selbst löschen – die App erinnert dich daran.'
+          'landet in deiner Uhr-App. Einen alten Wecker musst du dort selbst löschen – die App erinnert dich daran.', 'If the switch is on when setting, the app also sets an alarm on your phone – exactly at your wake time or at the end of the timer.\n\niPhone (iOS 26 or later): the alarm also rings in silent mode and is updated when you change or delete the light alarm.\n\nAndroid: the alarm goes into your Clock app. You have to delete an old alarm there yourself – the app reminds you.')
     ),
     (
       Icons.touch_app_outlined,
-      'Licht vorzeitig ausschalten',
-      'Zweimal schnell aufs Logo drücken schaltet das Licht während des Sonnenaufgangs aus und beendet den '
-          'Wecker. Ein einzelner Druck schaltet nichts aus. Die App gleicht das beim nächsten Verbinden ab.'
+      L('Licht vorzeitig ausschalten', 'Turning the light off early'),
+      L('Zweimal schnell aufs Logo drücken schaltet das Licht während des Sonnenaufgangs aus und beendet den '
+          'Wecker. Ein einzelner Druck schaltet nichts aus. Die App gleicht das beim nächsten Verbinden ab.', 'Quickly pressing the logo twice switches off the light during the sunrise and ends the alarm. A single press switches nothing off. The app syncs this the next time it connects.')
     ),
     (
       Icons.battery_charging_full,
-      'Akku und Laden',
-      'Den Akkustand siehst du, sobald die Maske verbunden ist. Unter 25 % erinnert dich die App daran, die Maske '
+      L('Akku und Laden', 'Battery and charging'),
+      L('Den Akkustand siehst du, sobald die Maske verbunden ist. Unter 25 % erinnert dich die App daran, die Maske '
           'vor der Nacht zu laden.\n\nSteckt das Ladekabel, zeigt die App „lädt“ bzw. „voll geladen“. Eine volle '
-          'Ladung dauert etwa 1,5 Stunden; ein Sonnenaufgang braucht etwa ein Viertel des Akkus.'
+          'Ladung dauert etwa 1,5 Stunden; ein Sonnenaufgang braucht etwa ein Viertel des Akkus.', 'You see the battery level as soon as the mask is connected. Below 25 % the app reminds you to charge the mask before the night.\n\nWhen the charging cable is plugged in, the app shows “charging” or “fully charged”. A full charge takes about 1.5 hours; one sunrise uses about a quarter of the battery.')
     ),
     (
       Icons.visibility_outlined,
-      'Weckzeit ohne Verbindung sehen',
-      'Die zuletzt gespeicherte Weckzeit bzw. der Timer bleibt auf der Startseite sichtbar, auch ohne Verbindung. '
+      L('Weckzeit ohne Verbindung sehen', 'Seeing the wake time without a connection'),
+      L('Die zuletzt gespeicherte Weckzeit bzw. der Timer bleibt auf der Startseite sichtbar, auch ohne Verbindung. '
           'Außerhalb der App zeigt eine stille Mitteilung den gestellten Wecker bzw. Timer – mit Handywecker oder '
           'lautlos. Sie verschwindet, wenn du den Wecker änderst oder löschst. '
-          'Zum Ändern oder Löschen muss die Maske verbunden sein.'
+          'Zum Ändern oder Löschen muss die Maske verbunden sein.', 'The last saved wake time or timer stays visible on the home screen, even without a connection. Outside the app, a silent notification shows the alarm or timer you set – with phone alarm or silent. It disappears when you change or delete the alarm. To change or delete, the mask must be connected.')
     ),
     (
       Icons.layers_outlined,
-      'Masken umbenennen und mehrere Masken',
-      'Halte die Masken-Karte gedrückt, um die Maske umzubenennen oder aus der App zu entfernen. Der Name wird in '
+      L('Masken umbenennen und mehrere Masken', 'Renaming masks and multiple masks'),
+      L('Halte die Masken-Karte gedrückt, um die Maske umzubenennen oder aus der App zu entfernen. Der Name wird in '
           'der Maske gespeichert, so sehen ihn auch andere Handys.\n\nHast du mehrere Masken, wische auf der Karte '
-          'nach links oder rechts, um eine andere auszuwählen.'
+          'nach links oder rechts, um eine andere auszuwählen.', 'Press and hold the mask card to rename the mask or remove it from the app. The name is stored in the mask, so other phones see it too.\n\nIf you have several masks, swipe left or right on the card to choose another one.')
     ),
   ];
 
@@ -2372,29 +2415,29 @@ class InfoPage extends StatelessWidget {
     return Scaffold(
       body: SafeArea(
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
+          padding: EdgeInsets.fromLTRB(20, 12, 20, 32),
           children: [
             Row(
               children: [
                 _CircleIconButton(
                   icon: Icons.arrow_back,
-                  label: 'Zurück',
+                  label: L('Zurück', 'Back'),
                   onTap: () => Navigator.pop(context),
                 ),
-                const SizedBox(width: 14),
-                const Text('Hilfe', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w600, letterSpacing: -0.5)),
+                SizedBox(width: 14),
+                Text(L('Hilfe', 'Help'), style: TextStyle(fontSize: 26, fontWeight: FontWeight.w600, letterSpacing: -0.5)),
               ],
             ),
-            const SizedBox(height: 24),
+            SizedBox(height: 24),
             Container(
-              padding: const EdgeInsets.all(18),
+              padding: EdgeInsets.all(18),
               decoration: BoxDecoration(color: kCard, borderRadius: BorderRadius.circular(22)),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('SO FUNKTIONIERT’S',
+                  Text(L('SO FUNKTIONIERT’S', 'HOW IT WORKS'),
                       style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, letterSpacing: 2, color: kBlaugrau)),
-                  const SizedBox(height: 14),
+                  SizedBox(height: 14),
                   for (var i = 0; i < _steps.length; i++) ...[
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2405,42 +2448,42 @@ class InfoPage extends StatelessWidget {
                           alignment: Alignment.center,
                           decoration: BoxDecoration(color: kCardInner, borderRadius: BorderRadius.circular(16)),
                           child: Text('${i + 1}',
-                              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: kBlaugrau)),
+                              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: kBlaugrau)),
                         ),
-                        const SizedBox(width: 14),
+                        SizedBox(width: 14),
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(_steps[i].$1,
-                                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Colors.white)),
-                              const SizedBox(height: 2),
-                              Text(_steps[i].$2, style: const TextStyle(fontSize: 14, height: 1.4, color: kTextSoft)),
+                                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Colors.white)),
+                              SizedBox(height: 2),
+                              Text(_steps[i].$2, style: TextStyle(fontSize: 14, height: 1.4, color: kTextSoft)),
                             ],
                           ),
                         ),
                       ],
                     ),
-                    if (i < _steps.length - 1) const SizedBox(height: 14),
+                    if (i < _steps.length - 1) SizedBox(height: 14),
                   ],
                 ],
               ),
             ),
-            const SizedBox(height: 28),
-            const Padding(
+            SizedBox(height: 28),
+            Padding(
               padding: EdgeInsets.only(left: 4, bottom: 10),
-              child: Text('GUT ZU WISSEN',
+              child: Text(L('GUT ZU WISSEN', 'GOOD TO KNOW'),
                   style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, letterSpacing: 2, color: kBlaugrau)),
             ),
             for (final (icon, q, a) in _faq)
               Container(
-                margin: const EdgeInsets.only(bottom: 10),
+                margin: EdgeInsets.only(bottom: 10),
                 decoration: BoxDecoration(color: kCard, borderRadius: BorderRadius.circular(18)),
                 clipBehavior: Clip.antiAlias,
                 child: Theme(
                   data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
                   child: ExpansionTile(
-                    tilePadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                    tilePadding: EdgeInsets.symmetric(horizontal: 14, vertical: 4),
                     iconColor: kBlaugrau,
                     collapsedIconColor: kBlaugrau,
                     leading: Container(
@@ -2449,10 +2492,10 @@ class InfoPage extends StatelessWidget {
                       decoration: BoxDecoration(color: kCardInner, borderRadius: BorderRadius.circular(12)),
                       child: Icon(icon, size: 22, color: kBlaugrau),
                     ),
-                    title: Text(q, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Colors.white)),
-                    childrenPadding: const EdgeInsets.fromLTRB(68, 0, 18, 18),
+                    title: Text(q, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Colors.white)),
+                    childrenPadding: EdgeInsets.fromLTRB(68, 0, 18, 18),
                     expandedAlignment: Alignment.centerLeft,
-                    children: [Text(a, style: const TextStyle(fontSize: 15, height: 1.45, color: kTextSoft))],
+                    children: [Text(a, style: TextStyle(fontSize: 15, height: 1.45, color: kTextSoft))],
                   ),
                 ),
               ),
