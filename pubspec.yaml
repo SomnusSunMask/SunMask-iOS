@@ -1,7 +1,7 @@
 name: somnus
 description: "App zur Steuerung der Schlafmaske mit Lichtwecker (iOS und Android)"
 publish_to: 'none' 
-version: 1.1.1+28
+version: 1.1.2+29
 
 environment:
   sdk: ^3.7.0
