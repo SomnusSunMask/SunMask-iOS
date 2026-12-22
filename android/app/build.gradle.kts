@@ -22,7 +22,7 @@ android {
     defaultConfig {
         // Play-Store-ID: "com.somnus.sunmask" hängt am geschlossenen alten Play-Konto (Dez. 2026)
         applicationId = "com.somnus.sunmask.app"
-        minSdk = flutter.minSdkVersion
+        minSdk = 24   // Google Play: automatischer Schutz braucht mindestens Android 7 (SDK 24)
         targetSdk = 36
         versionCode = flutter.versionCode
         versionName = flutter.versionName
