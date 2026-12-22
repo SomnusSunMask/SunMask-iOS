@@ -7,7 +7,7 @@ plugins {
 
 android {
     namespace = "com.somnus.sunmask"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = 36   // Google Play: neue Apps müssen ab 31.08.2026 auf Android 16 (API 36) zielen
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
@@ -20,9 +20,10 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.somnus.sunmask"
+        // Play-Store-ID: "com.somnus.sunmask" hängt am geschlossenen alten Play-Konto (Dez. 2026)
+        applicationId = "com.somnus.sunmask.app"
         minSdk = flutter.minSdkVersion
-        targetSdk = flutter.targetSdkVersion
+        targetSdk = 36
         versionCode = flutter.versionCode
         versionName = flutter.versionName
     }
