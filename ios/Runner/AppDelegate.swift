@@ -8,22 +8,27 @@ import SwiftUI
 #endif
 
 @main
-@objc class AppDelegate: FlutterAppDelegate {
+@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
-    GeneratedPluginRegistrant.register(with: self)
-    // Damit die stille Mitteilung auch bei geöffneter App in der Mitteilungszentrale landet
+    // Muss vor dem Ende von didFinishLaunching gesetzt sein: stille Mitteilung auch bei offener App
     UNUserNotificationCenter.current().delegate = self
-    // Handywecker: Kanal "somnus/alarm" (ab iOS 26 über AlarmKit)
-    if let registrar = self.registrar(forPlugin: "SomnusPhoneAlarm") {
-      let channel = FlutterMethodChannel(name: "somnus/alarm", binaryMessenger: registrar.messenger())
-      channel.setMethodCallHandler { call, result in
-        PhoneAlarm.handle(call, result: result)
-      }
-    }
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  }
+
+  // UIScene-Lebenszyklus (Pflicht ab iOS/iPadOS 27): Plugins und eigene Kanäle werden erst hier
+  // registriert, wenn die Flutter-Engine der Szene bereit ist.
+  func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
+    GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    // Handywecker, Mitteilung und Widget: Kanal "somnus/alarm"
+    let channel = FlutterMethodChannel(
+      name: "somnus/alarm",
+      binaryMessenger: engineBridge.applicationRegistrar.messenger())
+    channel.setMethodCallHandler { call, result in
+      PhoneAlarm.handle(call, result: result)
+    }
   }
 
   // Eigene Status-Mitteilung bei geöffneter App: nur in die Liste, kein Banner, kein Ton.
